@@ -131,16 +131,6 @@
         }
       }
     },
-    "Disconnected · Reconnecting…": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "연결 끊김 · 다시 연결하는 중…"
-          }
-        }
-      }
-    },
     "Done": {
       "localizations": {
         "ko": {
@@ -277,6 +267,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "QR 카메라"
+          }
+        }
+      }
+    },
+    "Reconnecting…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 연결하는 중…"
           }
         }
       }

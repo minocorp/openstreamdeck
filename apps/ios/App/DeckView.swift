@@ -49,6 +49,7 @@ struct DeckView: View {
 
 struct DeckPager: View {
     static let barHeight: CGFloat = 48
+    static let statusDelay = Duration.milliseconds(1500)
 
     let session: DeckSession?
     let pages: [DeckPage]
@@ -56,12 +57,16 @@ struct DeckPager: View {
     @Binding var page: Int
     @State private var dragX: CGFloat = 0
     @State private var isPaging = false
+    @State private var showsStatus = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var count: Int { max(pages.count, 1) }
     private var current: Int { min(page, count - 1) }
+    private var usesRail: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let stack = usesRail ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        stack {
             GeometryReader { proxy in
                 let width = proxy.size.width
                 HStack(spacing: 0) {
@@ -75,21 +80,21 @@ struct DeckPager: View {
             }
             .clipped()
             .environment(\.deckIsPaging, isPaging)
+            .overlay { railNotice }
 
             ZStack {
-                if let status = statusText {
-                    StatusLine(text: status)
-                        .transition(.opacity)
-                } else if let profile = session?.announcedProfile {
-                    Text("\(profile) Profile")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                if hasNotice && !usesRail {
+                    notice
                         .transition(.opacity)
                 } else if count > 1 {
-                    PageControl(count: count, current: Binding(
-                        get: { current },
-                        set: { newValue in withAnimation(.snappy) { page = newValue } }
-                    ))
+                    PageControl(
+                        count: count,
+                        current: Binding(
+                            get: { current },
+                            set: { newValue in withAnimation(.snappy) { page = newValue } }
+                        ),
+                        direction: usesRail ? .topToBottom : .leftToRight
+                    )
                     .transition(.asymmetric(
                         insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.25)),
                         removal: .opacity.animation(.easeIn(duration: 0.1))
@@ -98,12 +103,18 @@ struct DeckPager: View {
             }
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.horizontal, Self.barHeight)
-            .frame(height: Self.barHeight)
-            .animation(.easeInOut(duration: 0.2), value: statusText)
-            .animation(.easeInOut(duration: 0.2), value: session?.announcedProfile)
+            .padding(usesRail ? .vertical : .horizontal, Self.barHeight)
+            .frame(width: usesRail ? Self.barHeight : nil, height: usesRail ? nil : Self.barHeight)
+            .padding(.trailing, usesRail ? DeckSpacing.sm : 0)
+            .animation(.easeInOut(duration: 0.2), value: noticeKey)
         }
         .background(DeckColor.deck)
+        .task(id: statusText) {
+            showsStatus = false
+            guard statusText != nil else { return }
+            try? await Task.sleep(for: Self.statusDelay)
+            showsStatus = !Task.isCancelled
+        }
     }
 
     private var statusText: String? {
@@ -114,10 +125,40 @@ struct DeckPager: View {
         case .connecting:
             return String(localized: "Connecting to \(session.computer.name)…")
         case .reconnecting:
-            return String(localized: "Disconnected · Reconnecting…")
+            return String(localized: "Reconnecting…")
         case .connected, .failed:
             return nil
         }
+    }
+
+    private var shownStatus: String? { showsStatus ? statusText : nil }
+    private var hasNotice: Bool { shownStatus != nil || session?.announcedProfile != nil }
+    private var noticeKey: [String?] { [shownStatus, session?.announcedProfile] }
+
+    @ViewBuilder private var notice: some View {
+        if let status = shownStatus {
+            StatusLine(text: status)
+        } else if let profile = session?.announcedProfile {
+            Text("\(profile) Profile")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var railNotice: some View {
+        ZStack {
+            if usesRail && hasNotice {
+                notice
+                    .lineLimit(1)
+                    .padding(.horizontal, DeckSpacing.lg)
+                    .padding(.vertical, DeckSpacing.sm)
+                    .background(.black.opacity(0.85), in: .capsule)
+                    .transition(.opacity)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.2), value: noticeKey)
     }
 
     private func grid(_ buttons: [DeckButton]) -> some View {
@@ -138,6 +179,7 @@ struct DeckPager: View {
         }
         .padding(.horizontal, DeckSpacing.md)
         .padding(.top, DeckSpacing.md)
+        .padding(.bottom, usesRail ? DeckSpacing.md : 0)
     }
 
     private func pageDrag(width: CGFloat) -> some Gesture {
@@ -262,6 +304,7 @@ struct DeckFailure: View {
 struct PageControl: UIViewRepresentable {
     let count: Int
     @Binding var current: Int
+    let direction: UIPageControl.Direction
 
     func makeUIView(context: Context) -> UIPageControl {
         let control = UIPageControl()
@@ -273,6 +316,7 @@ struct PageControl: UIViewRepresentable {
 
     func updateUIView(_ control: UIPageControl, context: Context) {
         context.coordinator.current = $current
+        control.direction = direction
         control.numberOfPages = count
         control.currentPage = current
     }
