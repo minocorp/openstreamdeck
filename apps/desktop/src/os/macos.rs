@@ -1,4 +1,9 @@
-use std::{path::Path, process::Command, ptr::NonNull};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    ptr::NonNull,
+};
 
 use block2::RcBlock;
 use image::RgbaImage;
@@ -18,11 +23,11 @@ use objc2_core_graphics::{
     CGRequestPostEventAccess, kCGColorSpaceSRGB,
 };
 use objc2_core_text::{CTFont, CTLine, kCTFontAttributeName};
-use objc2_foundation::{NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSFileManager, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_system_configuration::SCDynamicStore;
 
-use super::{Failure, Os, Pick, RunningApp};
+use super::{Failure, InstalledApp, Os, Pick, RunningApp};
 use crate::{
     config::MediaKey,
     keys::{Hotkey, Key},
@@ -271,6 +276,42 @@ impl Os for Native {
             apps
         })
     }
+
+    fn installed_apps(&self) -> Vec<InstalledApp> {
+        let mut folders: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]
+            .into_iter()
+            .map(PathBuf::from)
+            .chain(dirs::home_dir().map(|home| home.join("Applications")))
+            .collect();
+        if let Ok(entries) = fs::read_dir("/Applications") {
+            folders.extend(entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir() && !is_app(path) && path != Path::new("/Applications/Utilities")));
+        }
+        let mut apps: Vec<InstalledApp> = autoreleasepool(|_| {
+            let files = NSFileManager::defaultManager();
+            folders
+                .iter()
+                .filter_map(|folder| fs::read_dir(folder).ok())
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| is_app(path))
+                .filter_map(|path| {
+                    let full = path.to_str()?;
+                    let bundle_id = NSBundle::bundleWithPath(&NSString::from_str(full))?.bundleIdentifier()?.to_string();
+                    let name = files.displayNameAtPath(&NSString::from_str(full)).to_string();
+                    let name = name.strip_suffix(".app").unwrap_or(&name).to_owned();
+                    Some(InstalledApp { name, path: full.to_owned(), bundle_id })
+                })
+                .collect()
+        });
+        apps.sort_by_key(|app| app.name.to_lowercase());
+        apps.dedup_by(|a, b| a.path == b.path);
+        apps
+    }
+}
+
+fn is_app(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "app")
 }
 
 fn bundle_id(app: &NSRunningApplication) -> Option<String> {
@@ -425,6 +466,13 @@ mod tests {
         assert_eq!(image.dimensions(), (320, 320));
         assert!(image.get_pixel(160, 160)[3] > 200);
         assert!(Native.app_icon(Path::new("/nope.app"), 320).is_none());
+    }
+
+    #[test]
+    fn lists_installed_apps_by_display_name() {
+        let apps = Native.installed_apps();
+        assert!(apps.iter().any(|app| app.path == "/System/Applications/Calculator.app" && app.bundle_id == "com.apple.calculator"));
+        assert!(apps.iter().all(|app| !app.name.ends_with(".app")));
     }
 
     #[test]

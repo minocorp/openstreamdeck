@@ -12,7 +12,6 @@ use crate::{icons, keys::Hotkey};
 pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 33250;
 pub const PAGE_SIZE: usize = 15;
-pub const FOLDER_PAGE_SIZE: usize = PAGE_SIZE - 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -53,6 +52,8 @@ pub struct Page {
 #[ts(export)]
 pub struct Button {
     pub id: String,
+    #[ts(type = "number")]
+    pub slot: u8,
     #[serde(default)]
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,8 +165,10 @@ pub enum Invalid {
     MissingDefault(String),
     #[error("{0} has no pages")]
     NoPages(String),
-    #[error("a page holds {count} buttons, at most {max} fit")]
-    PageFull { count: usize, max: usize },
+    #[error("button {0} is placed outside the grid")]
+    SlotOutOfRange(String),
+    #[error("button {0} shares its slot with another button")]
+    DuplicateSlot(String),
     #[error("button {0} has both an action and a folder")]
     ActionAndFolder(String),
     #[error("button {id}: {reason}")]
@@ -202,7 +205,9 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let mut json = serde_json::to_vec_pretty(self)?;
+        let mut config = self.clone();
+        config.sort_by_slot();
+        let mut json = serde_json::to_vec_pretty(&config)?;
         json.push(b'\n');
         write_atomically(path, &json)
     }
@@ -239,6 +244,20 @@ impl Config {
         self.profiles.iter().find_map(|profile| find(&profile.pages, id))
     }
 
+    fn sort_by_slot(&mut self) {
+        fn sort(pages: &mut [Page]) {
+            for page in pages {
+                page.buttons.sort_by_key(|button| button.slot);
+                for folder in page.buttons.iter_mut().filter_map(|button| button.folder.as_mut()) {
+                    sort(&mut folder.pages);
+                }
+            }
+        }
+        for profile in &mut self.profiles {
+            sort(&mut profile.pages);
+        }
+    }
+
     pub fn validate(&self) -> Result<(), Invalid> {
         if self.version != VERSION {
             return Err(Invalid::Version(self.version));
@@ -250,7 +269,7 @@ impl Config {
         let mut button_ids = HashSet::new();
         for profile in &self.profiles {
             claim(&mut profile_ids, &profile.id)?;
-            validate_pages(&profile.pages, &profile.name, PAGE_SIZE, &mut button_ids)?;
+            validate_pages(&profile.pages, &profile.name, 0, &mut button_ids)?;
         }
         if !profile_ids.contains(self.default_profile_id.as_str()) {
             return Err(Invalid::MissingDefault(self.default_profile_id.clone()));
@@ -269,19 +288,23 @@ fn claim<'a>(ids: &mut HashSet<&'a str>, id: &'a str) -> Result<(), Invalid> {
     Ok(())
 }
 
-fn validate_pages<'a>(pages: &'a [Page], owner: &str, size: usize, ids: &mut HashSet<&'a str>) -> Result<(), Invalid> {
+fn validate_pages<'a>(pages: &'a [Page], owner: &str, first_slot: u8, ids: &mut HashSet<&'a str>) -> Result<(), Invalid> {
     if pages.is_empty() {
         return Err(Invalid::NoPages(owner.to_owned()));
     }
     for page in pages {
-        if page.buttons.len() > size {
-            return Err(Invalid::PageFull { count: page.buttons.len(), max: size });
-        }
+        let mut slots = HashSet::new();
         for button in &page.buttons {
             claim(ids, &button.id)?;
+            if usize::from(button.slot) >= PAGE_SIZE || button.slot < first_slot {
+                return Err(Invalid::SlotOutOfRange(button.id.clone()));
+            }
+            if !slots.insert(button.slot) {
+                return Err(Invalid::DuplicateSlot(button.id.clone()));
+            }
             validate_button(button)?;
             if let Some(folder) = &button.folder {
-                validate_pages(&folder.pages, &button.id, FOLDER_PAGE_SIZE, ids)?;
+                validate_pages(&folder.pages, &button.id, 1, ids)?;
             }
         }
     }
@@ -338,10 +361,10 @@ mod tests {
           "pages": [
             {
               "buttons": [
-                { "id": "b_capture", "title": "Capture", "icon": { "type": "builtin", "name": "camera" }, "background_color": "#1E6EF4", "action": { "type": "hotkey", "keys": "cmd+shift+4" } },
-                { "id": "b_figma", "title": "Figma", "icon": { "type": "app_icon" }, "action": { "type": "open", "target": "/Applications/Figma.app" } },
-                { "id": "b_deploy", "title": "Deploy", "icon": { "type": "emoji", "value": "🚀" }, "action": { "type": "shell", "command": "make deploy", "working_directory": "~/code/app" } },
-                { "id": "b_media", "title": "Media", "icon": { "type": "builtin", "name": "music-notes" }, "folder": { "pages": [ { "buttons": [ { "id": "b_play", "title": "Play", "action": { "type": "media", "key": "play_pause" } } ] } ] } }
+                { "id": "b_capture", "slot": 0, "title": "Capture", "icon": { "type": "builtin", "name": "camera" }, "background_color": "#1E6EF4", "action": { "type": "hotkey", "keys": "cmd+shift+4" } },
+                { "id": "b_figma", "slot": 1, "title": "Figma", "icon": { "type": "app_icon" }, "action": { "type": "open", "target": "/Applications/Figma.app" } },
+                { "id": "b_deploy", "slot": 2, "title": "Deploy", "icon": { "type": "emoji", "value": "🚀" }, "action": { "type": "shell", "command": "make deploy", "working_directory": "~/code/app" } },
+                { "id": "b_media", "slot": 4, "title": "Media", "icon": { "type": "builtin", "name": "music-notes" }, "folder": { "pages": [ { "buttons": [ { "id": "b_play", "slot": 1, "title": "Play", "action": { "type": "media", "key": "play_pause" } } ] } ] } }
               ]
             }
           ]
@@ -392,15 +415,16 @@ mod tests {
         assert_eq!(config.validate(), Err(Invalid::MissingDefault("nope".into())));
 
         let mut config = sample();
-        let button = config.profiles[0].pages[0].buttons[0].clone();
-        config.profiles[1].pages[0].buttons = (0..16).map(|i| Button { id: format!("x{i}"), ..button.clone() }).collect();
-        assert_eq!(config.validate(), Err(Invalid::PageFull { count: 16, max: PAGE_SIZE }));
+        config.profiles[0].pages[0].buttons[1].slot = 0;
+        assert_eq!(config.validate(), Err(Invalid::DuplicateSlot("b_figma".into())));
 
         let mut config = sample();
-        let folder = config.profiles[0].pages[0].buttons[3].folder.as_mut().unwrap();
-        let play = folder.pages[0].buttons[0].clone();
-        folder.pages[0].buttons = (0..15).map(|i| Button { id: format!("f{i}"), ..play.clone() }).collect();
-        assert_eq!(config.validate(), Err(Invalid::PageFull { count: 15, max: FOLDER_PAGE_SIZE }));
+        config.profiles[0].pages[0].buttons[1].slot = 15;
+        assert_eq!(config.validate(), Err(Invalid::SlotOutOfRange("b_figma".into())));
+
+        let mut config = sample();
+        config.profiles[0].pages[0].buttons[3].folder.as_mut().unwrap().pages[0].buttons[0].slot = 0;
+        assert_eq!(config.validate(), Err(Invalid::SlotOutOfRange("b_play".into())));
 
         let mut config = sample();
         config.profiles[0].pages[0].buttons[3].action = Some(Action::Text { text: "x".into() });

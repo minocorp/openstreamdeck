@@ -21,6 +21,14 @@ pub struct RunningApp {
     pub name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct InstalledApp {
+    pub name: String,
+    pub path: String,
+    pub bundle_id: String,
+}
+
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Failure {
     #[error("key input is not allowed")]
@@ -50,4 +58,5 @@ pub trait Os: Send + Sync + 'static {
     fn emoji(&self, emoji: &str, size: u32) -> Option<RgbaImage>;
     fn app_icon(&self, path: &Path, size: u32) -> Option<RgbaImage>;
     fn running_apps(&self) -> Vec<RunningApp>;
+    fn installed_apps(&self) -> Vec<InstalledApp>;
 }

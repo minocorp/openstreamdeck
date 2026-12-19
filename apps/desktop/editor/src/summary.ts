@@ -1,0 +1,39 @@
+import { appName, fileName } from "./apps";
+import type { Button } from "./generated/Button";
+import { normalize, symbols } from "./hotkey";
+import { t } from "./i18n";
+import { countButtons } from "./model";
+
+function clip(text: string, length: number): string {
+  const line = text.split("\n")[0]?.trim() ?? "";
+  return line.length > length ? line.slice(0, length - 1) + "…" : line;
+}
+
+function detail(button: Button): string {
+  const action = button.action;
+  if (button.folder) return t.keysInside(countButtons(button));
+  switch (action?.type) {
+    case "hotkey":
+      return symbols(normalize(action.keys) ?? action.keys);
+    case "open":
+      return action.target.includes("://") ? clip(action.target, 48) : appName(action.target) || fileName(action.target);
+    case "text":
+      return clip(action.text, 40);
+    case "media":
+      return t.media[action.key];
+    case "macos_shortcut":
+      return action.name;
+    case "shell":
+      return clip(action.command, 48);
+    case undefined:
+      return "";
+  }
+}
+
+// One line saying what a key does, for its tooltip.
+export function summarize(button: Button): string | null {
+  const kind = button.folder ? "folder" : button.action?.type;
+  if (!kind) return null;
+  const what = detail(button);
+  return what ? t.actions[kind] + " · " + what : t.actions[kind];
+}

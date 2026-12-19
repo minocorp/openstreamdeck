@@ -1,6 +1,7 @@
 import type { Config } from "./generated/Config";
 import type { DeviceInfo } from "./generated/DeviceInfo";
 import type { EditorState } from "./generated/EditorState";
+import type { InstalledApp } from "./generated/InstalledApp";
 import type { PairingQr } from "./generated/PairingQr";
 import type { Pick as PickKind } from "./generated/Pick";
 import type { Picked } from "./generated/Picked";
@@ -70,10 +71,19 @@ export const api = {
   cancelPairing: () => call<void>("DELETE", "/pairing"),
   pick: (kind: PickKind) => call<Picked>("POST", "/pick", JSON.stringify({ kind } satisfies PickRequest), json),
   apps: () => call<RunningApp[]>("GET", "/apps"),
+  installedApps: () => call<InstalledApp[]>("GET", "/apps/installed"),
+  press: (id: string) => call<void>("POST", `/press/${encodeURIComponent(id)}`),
   shortcuts: () => call<string[]>("GET", "/shortcuts"),
   upload: (file: Blob) => call<Uploaded>("POST", "/images", file, "application/octet-stream"),
 };
 
 export function imageUrl(id: string): string {
   return `/api/images/${id}`;
+}
+
+// Icons need the editor key, which an <img> can't send, so they come back as blob URLs.
+export async function appIconUrl(path: string, size = 64): Promise<string | null> {
+  const query = new URLSearchParams({ path, size: String(size) });
+  const response = await fetch(`/api/app-icon?${query}`, { headers: { "x-editor-key": launch.key ?? "" } }).catch(() => null);
+  return response?.ok ? URL.createObjectURL(await response.blob()) : null;
 }

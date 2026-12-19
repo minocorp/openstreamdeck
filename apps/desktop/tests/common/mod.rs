@@ -12,7 +12,7 @@ use openstreamdeck::{
     config::{Config, MediaKey},
     i18n::Lang,
     keys::Hotkey,
-    os::{Failure, Os, RunningApp},
+    os::{Failure, InstalledApp, Os, RunningApp},
 };
 
 #[derive(Default)]
@@ -70,6 +70,9 @@ impl Os for Recorder {
     fn running_apps(&self) -> Vec<RunningApp> {
         vec![RunningApp { bundle_id: "com.figma.Desktop".into(), name: "Figma".into() }]
     }
+    fn installed_apps(&self) -> Vec<InstalledApp> {
+        vec![InstalledApp { name: "Figma".into(), path: "/Applications/Figma.app".into(), bundle_id: "com.figma.Desktop".into() }]
+    }
 }
 
 pub const CONFIG: &str = r##"{
@@ -82,15 +85,15 @@ pub const CONFIG: &str = r##"{
       "pages": [
         {
           "buttons": [
-            { "id": "b_capture", "title": "Capture", "icon": { "type": "builtin", "name": "camera" }, "background_color": "#1E6EF4", "action": { "type": "hotkey", "keys": "cmd+shift+4" } },
-            { "id": "b_rocket", "title": "Deploy", "icon": { "type": "emoji", "value": "🚀" }, "action": { "type": "shell", "command": "echo deploy failed >&2; exit 1" } },
-            { "id": "b_exit", "title": "Exit", "action": { "type": "shell", "command": "exit 3" } },
-            { "id": "b_media", "title": "Media", "icon": { "type": "builtin", "name": "music-notes" }, "folder": { "pages": [ { "buttons": [ { "id": "b_play", "title": "Play", "icon": { "type": "builtin", "name": "play" }, "action": { "type": "media", "key": "play_pause" } } ] } ] } }
+            { "id": "b_capture", "slot": 0, "title": "Capture", "icon": { "type": "builtin", "name": "camera" }, "background_color": "#1E6EF4", "action": { "type": "hotkey", "keys": "cmd+shift+4" } },
+            { "id": "b_rocket", "slot": 1, "title": "Deploy", "icon": { "type": "emoji", "value": "🚀" }, "action": { "type": "shell", "command": "echo deploy failed >&2; exit 1" } },
+            { "id": "b_exit", "slot": 2, "title": "Exit", "action": { "type": "shell", "command": "exit 3" } },
+            { "id": "b_media", "slot": 3, "title": "Media", "icon": { "type": "builtin", "name": "music-notes" }, "folder": { "pages": [ { "buttons": [ { "id": "b_play", "slot": 1, "title": "Play", "icon": { "type": "builtin", "name": "play" }, "action": { "type": "media", "key": "play_pause" } } ] } ] } }
           ]
         }
       ]
     },
-    { "id": "p_figma", "name": "Figma", "auto_switch": { "apps": ["com.figma.Desktop"] }, "pages": [ { "buttons": [ { "id": "b_text", "title": "Hi", "action": { "type": "text", "text": "hello" } } ] } ] }
+    { "id": "p_figma", "name": "Figma", "auto_switch": { "apps": ["com.figma.Desktop"] }, "pages": [ { "buttons": [ { "id": "b_text", "slot": 0, "title": "Hi", "action": { "type": "text", "text": "hello" } } ] } ] }
   ]
 }"##;
 

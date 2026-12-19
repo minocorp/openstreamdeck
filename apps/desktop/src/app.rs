@@ -302,6 +302,7 @@ impl Core {
                 })
                 .unwrap_or_default(),
             background_color: button.background_color.map(|color| color.0),
+            slot: button.slot.into(),
             folder: button.folder.as_ref().map(|folder| proto::Folder { pages: self.pages(&folder.pages, images) }),
         }
     }

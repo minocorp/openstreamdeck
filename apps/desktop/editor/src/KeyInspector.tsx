@@ -1,23 +1,34 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { api, describe } from "./api";
+import { CheckIcon, PlayIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
+import { cn } from "cn";
+import { useEffect, useState } from "react";
+import type { Pending } from "./ActionPicker";
+import { api, describe, imageUrl } from "./api";
+import { AppIcon, appName, fileName } from "./apps";
 import { prefersDarkGlyph } from "./contrast";
+import type { Change } from "./document";
 import type { Action } from "./generated/Action";
 import type { Button } from "./generated/Button";
 import type { Icon } from "./generated/Icon";
 import type { MediaKey } from "./generated/MediaKey";
-import type { Change } from "./document";
 import { HotkeyField } from "./HotkeyField";
 import { lang, t } from "./i18n";
 import { IconPicker } from "./IconPicker";
-import { countButtons, removeButton, updateButton } from "./model";
+import { Footer, Hint, Inspector, Section, SelectField, TitleField } from "./Inspector";
+import { countButtons, updateButton } from "./model";
 import { PALETTE } from "./palette";
+import { Button as UIButton, buttonVariants } from "./ui/button";
+import { fieldClass, Input } from "./ui/input";
+import { Kbd } from "./ui/kbd";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Swatch, SwatchGroup } from "./ui/swatch";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "./ui/tabs";
+import { Textarea } from "./ui/textarea";
 
 type ActionKind = keyof typeof t.actions;
-type ImageKind = "none" | Icon["type"];
+export type Run = { id: string; status: "running" | "ok" | "failed"; message?: string };
 
 const MEDIA_KEYS: MediaKey[] = ["play_pause", "previous_track", "next_track", "volume_down", "volume_up", "mute"];
 const ACTION_KINDS: ActionKind[] = ["none", "hotkey", "open", "text", "media", "macos_shortcut", "shell", "folder"];
-const IMAGE_KINDS: ImageKind[] = ["none", "builtin", "emoji", "image", "app_icon"];
 
 function isUrl(target: string): boolean {
   return target.includes("://") || target.startsWith("mailto:");
@@ -25,261 +36,6 @@ function isUrl(target: string): boolean {
 
 function opensFile(button: Button): boolean {
   return button.action?.type === "open" && button.action.target !== "" && !isUrl(button.action.target);
-}
-
-export function KeyInspector(props: {
-  button: Button;
-  change: Change;
-  onOpenFolder: (id: string) => void;
-  onDeleted: () => void;
-  onError: (message: string) => void;
-}) {
-  const { button, change, onError } = props;
-  const [actionKind, setActionKind] = useState<ActionKind>(button.folder ? "folder" : (button.action?.type ?? "none"));
-  const [imageKind, setImageKind] = useState<ImageKind>(button.icon?.type ?? "none");
-  const edit = (update: (button: Button) => Button, merge?: string) => change((config) => updateButton(config, button.id, update), merge);
-  const setAction = (action: Action | undefined, merge?: string) => edit((current) => ({ ...current, action }), merge);
-  const setIcon = (icon: Icon | undefined) => edit((current) => ({ ...current, icon }));
-  const inside = countButtons(button);
-
-  const chooseAction = (kind: ActionKind) => {
-    if (button.folder && kind !== "folder" && inside > 0 && !window.confirm(t.confirmEmptyFolder(inside))) return;
-    setActionKind(kind);
-    edit((current) => {
-      const base = { ...current, action: undefined, folder: undefined };
-      if (kind === "folder") return { ...base, folder: current.folder ?? { pages: [{ buttons: [] }] } };
-      if (kind === "media") return { ...base, action: { type: "media", key: "play_pause" } };
-      if (kind === "open" || kind === "text" || kind === "macos_shortcut" || kind === "shell") return { ...base, action: emptyAction(kind) };
-      return base;
-    });
-  };
-
-  const chooseImage = (kind: ImageKind) => {
-    setImageKind(kind);
-    if (kind === "none") setIcon(undefined);
-    if (kind === "app_icon") setIcon({ type: "app_icon" });
-  };
-
-  const pick = async (kind: "target" | "folder") => {
-    try {
-      return (await api.pick(kind)).path;
-    } catch (failure) {
-      onError(describe(failure));
-      return null;
-    }
-  };
-
-  const pickTarget = async () => {
-    const path = await pick("target");
-    if (!path) return;
-    edit((current) => {
-      const app = path.endsWith(".app") ? (path.split("/").at(-1)?.slice(0, -4) ?? "") : "";
-      return {
-        ...current,
-        action: { type: "open", target: path },
-        icon: current.icon ?? (app ? { type: "app_icon" } : undefined),
-        title: current.title || app,
-      };
-    });
-    if (path.endsWith(".app") && !button.icon) setImageKind("app_icon");
-  };
-
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const { path } = await api.upload(file);
-      setIcon({ type: "image", path });
-    } catch (failure) {
-      onError(describe(failure));
-    }
-  };
-
-  const remove = () => {
-    if (inside > 0 && !window.confirm(t.confirmDeleteFolder(inside))) return;
-    change((config) => removeButton(config, button.id));
-    props.onDeleted();
-  };
-
-  const action = button.action;
-  return (
-    <div className="inspector-body">
-      <Section title={t.name}>
-        <input
-          aria-label={t.name}
-          value={button.title}
-          autoFocus={button.title === "" && !button.icon && !button.action && !button.folder}
-          onChange={(event) => edit((current) => ({ ...current, title: event.target.value }), `title:${button.id}`)}
-        />
-      </Section>
-
-      <Section title={t.image}>
-        <div className="segmented" role="radiogroup" aria-label={t.image}>
-          {IMAGE_KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              role="radio"
-              aria-checked={imageKind === kind}
-              disabled={kind === "app_icon" && !opensFile(button)}
-              title={kind === "app_icon" && !opensFile(button) ? t.appIconHint : undefined}
-              onClick={() => chooseImage(kind)}
-            >
-              {{ none: t.none, builtin: t.icon, emoji: t.emoji, image: t.picture, app_icon: t.appIcon }[kind]}
-            </button>
-          ))}
-        </div>
-        {imageKind === "builtin" && (
-          <IconPicker value={button.icon?.type === "builtin" ? button.icon.name : undefined} onPick={(name) => setIcon({ type: "builtin", name })} />
-        )}
-        {imageKind === "emoji" && (
-          <input
-            className="emoji-input"
-            aria-label={t.emoji}
-            placeholder="🚀"
-            value={button.icon?.type === "emoji" ? button.icon.value : ""}
-            onChange={(event) => setIcon(event.target.value ? { type: "emoji", value: event.target.value } : undefined)}
-          />
-        )}
-        {imageKind === "image" && (
-          <label className="file-button">
-            <input type="file" accept="image/*" onChange={(event) => void upload(event.target.files?.[0])} />
-            <span>{t.choose}</span>
-          </label>
-        )}
-        {imageKind === "app_icon" && !opensFile(button) && <p className="hint">{t.appIconHint}</p>}
-      </Section>
-
-      <Section title={t.background}>
-        <div className="swatches" role="radiogroup" aria-label={t.background}>
-          <button
-            type="button"
-            role="radio"
-            className="swatch none"
-            aria-checked={!button.background_color}
-            aria-label={t.none}
-            title={t.none}
-            onClick={() => edit((current) => ({ ...current, background_color: undefined }))}
-          />
-          {PALETTE.map((swatch) => (
-            <button
-              key={swatch.hex}
-              type="button"
-              role="radio"
-              className="swatch"
-              style={{ background: swatch.hex }}
-              aria-checked={button.background_color === swatch.hex}
-              aria-label={swatch[lang]}
-              title={swatch[lang]}
-              onClick={() => edit((current) => ({ ...current, background_color: swatch.hex }))}
-            />
-          ))}
-          <label className="swatch custom" title={t.customColor}>
-            <input
-              type="color"
-              aria-label={t.customColor}
-              value={(button.background_color ?? "#1F1F1F").toLowerCase()}
-              onChange={(event) => edit((current) => ({ ...current, background_color: event.target.value.toUpperCase() }), `color:${button.id}`)}
-            />
-          </label>
-        </div>
-        {prefersDarkGlyph(button.background_color) && !PALETTE.some((swatch) => swatch.hex === button.background_color) && (
-          <p className="hint">{t.darkGlyph}</p>
-        )}
-      </Section>
-
-      <Section title={t.action}>
-        <select aria-label={t.action} value={actionKind} onChange={(event) => chooseAction(event.target.value as ActionKind)}>
-          {ACTION_KINDS.map((kind) => (
-            <option key={kind} value={kind}>
-              {t.actions[kind]}
-            </option>
-          ))}
-        </select>
-        {actionKind === "hotkey" && (
-          <HotkeyField value={action?.type === "hotkey" ? action.keys : ""} onCommit={(keys) => setAction({ type: "hotkey", keys }, `hotkey:${button.id}`)} />
-        )}
-        {actionKind === "open" && action?.type === "open" && (
-          <div className="row">
-            <input
-              aria-label={t.actions.open}
-              placeholder={t.openPlaceholder}
-              value={action.target}
-              spellCheck={false}
-              onChange={(event) => setAction({ type: "open", target: event.target.value }, `open:${button.id}`)}
-            />
-            <button type="button" onClick={() => void pickTarget()}>
-              {t.choose}
-            </button>
-          </div>
-        )}
-        {actionKind === "text" && action?.type === "text" && (
-          <textarea
-            aria-label={t.actions.text}
-            placeholder={t.textPlaceholder}
-            rows={3}
-            value={action.text}
-            onChange={(event) => setAction({ type: "text", text: event.target.value }, `text:${button.id}`)}
-          />
-        )}
-        {actionKind === "media" && action?.type === "media" && (
-          <select aria-label={t.actions.media} value={action.key} onChange={(event) => setAction({ type: "media", key: event.target.value as MediaKey })}>
-            {MEDIA_KEYS.map((key) => (
-              <option key={key} value={key}>
-                {t.media[key]}
-              </option>
-            ))}
-          </select>
-        )}
-        {actionKind === "macos_shortcut" && action?.type === "macos_shortcut" && (
-          <ShortcutField value={action.name} onChange={(name) => setAction({ type: "macos_shortcut", name }, `shortcut:${button.id}`)} />
-        )}
-        {actionKind === "shell" && action?.type === "shell" && (
-          <>
-            <textarea
-              className="mono"
-              aria-label={t.command}
-              placeholder="make deploy"
-              rows={3}
-              spellCheck={false}
-              value={action.command}
-              onChange={(event) => setAction({ ...action, command: event.target.value }, `shell:${button.id}`)}
-            />
-            <div className="row">
-              <input
-                aria-label={t.workingFolder}
-                placeholder={`${t.workingFolder}: ${t.homeFolder}`}
-                value={action.working_directory ?? ""}
-                spellCheck={false}
-                onChange={(event) => setAction({ ...action, working_directory: event.target.value || undefined }, `cwd:${button.id}`)}
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void pick("folder").then((path) => path && setAction({ ...action, working_directory: path }))
-                }
-              >
-                {t.choose}
-              </button>
-            </div>
-          </>
-        )}
-        {actionKind === "folder" && button.folder && (
-          <div className="row spread">
-            <span className="hint">{t.keysInside(inside)}</span>
-            <button type="button" onClick={() => props.onOpenFolder(button.id)}>
-              {t.openFolder}
-            </button>
-          </div>
-        )}
-      </Section>
-
-      <div className="footer">
-        <button type="button" className="destructive" onClick={remove}>
-          {t.deleteKey}
-        </button>
-      </div>
-    </div>
-  );
 }
 
 function emptyAction(kind: "open" | "text" | "macos_shortcut" | "shell"): Action {
@@ -295,6 +51,357 @@ function emptyAction(kind: "open" | "text" | "macos_shortcut" | "shell"): Action
   }
 }
 
+export function KeyInspector(props: {
+  button: Button;
+  image: string | undefined;
+  fresh: boolean;
+  pending: Pending | undefined;
+  run: Run | undefined;
+  change: Change;
+  onRun: () => void;
+  onOpenFolder: (id: string) => void;
+  onDelete: () => void;
+  onError: (message: string) => void;
+}) {
+  const { button, change, fresh, onError } = props;
+  const [actionKind, setActionKind] = useState<ActionKind>(props.pending === "hotkey" ? "hotkey" : button.folder ? "folder" : (button.action?.type ?? "none"));
+  const edit = (update: (button: Button) => Button, merge?: string) => change((config) => updateButton(config, button.id, update), merge);
+  const setAction = (action: Action | undefined, merge?: string) => edit((current) => ({ ...current, action }), merge);
+  const setIcon = (icon: Icon | undefined) => edit((current) => ({ ...current, icon }));
+
+  const chooseAction = (kind: ActionKind) => {
+    setActionKind(kind);
+    edit((current) => {
+      const base = { ...current, action: undefined, folder: undefined };
+      if (kind === "folder") return { ...base, folder: current.folder ?? { pages: [{ buttons: [] }] } };
+      if (kind === "media") return { ...base, action: { type: "media", key: "play_pause" } };
+      if (kind === "open" || kind === "text" || kind === "macos_shortcut" || kind === "shell") return { ...base, action: emptyAction(kind) };
+      return base;
+    });
+  };
+
+  const pick = async (kind: "target" | "folder") => {
+    try {
+      return (await api.pick(kind)).path;
+    } catch (failure) {
+      onError(describe(failure));
+      return null;
+    }
+  };
+
+  const pickTarget = async () => {
+    const path = await pick("target");
+    if (!path) return;
+    const app = appName(path);
+    edit((current) => ({
+      ...current,
+      action: { type: "open", target: path },
+      icon: current.icon ?? (app ? { type: "app_icon" } : undefined),
+      title: current.title || app,
+    }));
+  };
+
+  const action = button.action;
+  const runnable = action !== undefined && !button.folder;
+  const custom = button.background_color !== undefined && !PALETTE.some((swatch) => swatch.hex === button.background_color);
+  return (
+    <Inspector>
+      <TitleField
+        data-title-field=""
+        aria-label={t.name}
+        placeholder={t.untitled}
+        value={button.title}
+        autoFocus={fresh && actionKind === "none" && !button.folder}
+        onChange={(event) => edit((current) => ({ ...current, title: event.target.value }), "title:" + button.id)}
+      />
+
+      <Section
+        title={t.action}
+        accessory={
+          runnable && (
+            <UIButton variant="ghost" size="sm" className="-mr-2 text-muted-foreground" disabled={props.run?.status === "running"} onClick={props.onRun}>
+              <PlayIcon weight="fill" className="size-3" />
+              {t.run}
+              <Kbd>⌘R</Kbd>
+            </UIButton>
+          )
+        }
+      >
+        <SelectField
+          label={t.action}
+          value={actionKind}
+          options={ACTION_KINDS.map((kind) => ({ value: kind, label: t.actions[kind] }))}
+          onChange={chooseAction}
+        />
+        {actionKind === "hotkey" && (
+          <HotkeyField
+            value={action?.type === "hotkey" ? action.keys : ""}
+            record={fresh && props.pending === "hotkey"}
+            onCommit={(keys) => setAction({ type: "hotkey", keys }, "hotkey:" + button.id)}
+          />
+        )}
+        {actionKind === "open" && action?.type === "open" && (
+          <OpenField
+            target={action.target}
+            autoFocus={fresh && props.pending === "url"}
+            onChange={(target) => setAction({ type: "open", target }, "open:" + button.id)}
+            onPick={() => void pickTarget()}
+          />
+        )}
+        {actionKind === "text" && action?.type === "text" && (
+          <Textarea
+            aria-label={t.actions.text}
+            placeholder={t.textPlaceholder}
+            value={action.text}
+            autoFocus={fresh}
+            onChange={(event) => setAction({ type: "text", text: event.target.value }, "text:" + button.id)}
+          />
+        )}
+        {actionKind === "media" && action?.type === "media" && (
+          <SelectField
+            label={t.actions.media}
+            value={action.key}
+            options={MEDIA_KEYS.map((key) => ({ value: key, label: t.media[key] }))}
+            onChange={(key) => setAction({ type: "media", key })}
+          />
+        )}
+        {actionKind === "macos_shortcut" && action?.type === "macos_shortcut" && (
+          <ShortcutField value={action.name} onChange={(name) => setAction({ type: "macos_shortcut", name }, "shortcut:" + button.id)} />
+        )}
+        {actionKind === "shell" && action?.type === "shell" && (
+          <>
+            <Textarea
+              className="font-mono text-sm"
+              aria-label={t.command}
+              placeholder="make deploy"
+              spellCheck={false}
+              value={action.command}
+              autoFocus={fresh}
+              onChange={(event) => setAction({ ...action, command: event.target.value }, "shell:" + button.id)}
+            />
+            <div className="flex gap-1.5">
+              <Input
+                className="font-mono text-sm"
+                aria-label={t.workingFolder}
+                placeholder={t.workingFolder + ": " + t.homeFolder}
+                value={action.working_directory ?? ""}
+                spellCheck={false}
+                onChange={(event) => setAction({ ...action, working_directory: event.target.value || undefined }, "cwd:" + button.id)}
+              />
+              <UIButton onClick={() => void pick("folder").then((path) => path && setAction({ ...action, working_directory: path }))}>{t.choose}</UIButton>
+            </div>
+          </>
+        )}
+        {actionKind === "folder" && button.folder && (
+          <div className="flex items-center justify-between">
+            <Hint>{t.keysInside(countButtons(button))}</Hint>
+            <UIButton size="sm" onClick={() => props.onOpenFolder(button.id)}>
+              {t.openFolder}
+            </UIButton>
+          </div>
+        )}
+        {props.run && <RunResult run={props.run} />}
+      </Section>
+
+      <Section title={t.image}>
+        <ImageField button={button} image={props.image} onIcon={setIcon} onError={onError} />
+      </Section>
+
+      <Section title={t.background}>
+        <SwatchGroup
+          className="gap-1.5"
+          aria-label={t.background}
+          value={button.background_color ?? ""}
+          onValueChange={(value) => edit((current) => ({ ...current, background_color: (value as string) || undefined }))}
+        >
+          <Swatch value="" color="var(--key)" aria-label={t.none} title={t.none} />
+          {PALETTE.map((swatch) => (
+            <Swatch key={swatch.hex} value={swatch.hex} color={swatch.hex} aria-label={swatch[lang]} title={swatch[lang]} />
+          ))}
+          <label
+            title={t.customColor}
+            className={cn(
+              "relative grid size-5 place-items-center rounded-full border border-dashed border-input text-faint has-focus-visible:ring-2 has-focus-visible:ring-ring/40",
+              custom && "border-none ring-2 ring-ring ring-offset-2 ring-offset-background",
+            )}
+            style={custom ? { background: button.background_color } : undefined}
+          >
+            {!custom && <PlusIcon className="size-3" />}
+            <input
+              type="color"
+              className="absolute inset-0 cursor-default opacity-0"
+              aria-label={t.customColor}
+              value={(button.background_color ?? "#1F1F1F").toLowerCase()}
+              onChange={(event) => edit((current) => ({ ...current, background_color: event.target.value.toUpperCase() }), "color:" + button.id)}
+            />
+          </label>
+        </SwatchGroup>
+        {custom && prefersDarkGlyph(button.background_color) && <Hint>{t.darkGlyph}</Hint>}
+      </Section>
+
+      <Footer>
+        <UIButton variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={props.onDelete}>
+          {t.deleteKey}
+          <Kbd>⌫</Kbd>
+        </UIButton>
+      </Footer>
+    </Inspector>
+  );
+}
+
+function RunResult({ run }: { run: Run }) {
+  if (run.status === "running") return <Hint>{t.run}…</Hint>;
+  if (run.status === "ok")
+    return (
+      <p role="status" className="flex items-center gap-1 text-sm text-muted-foreground">
+        <CheckIcon weight="bold" className="size-3.5" />
+        {t.ran}
+      </p>
+    );
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {run.message}
+    </p>
+  );
+}
+
+// A picked app or file shows as its icon and name; a URL or a path being typed stays a text field.
+function OpenField({ target, autoFocus, onChange, onPick }: { target: string; autoFocus: boolean; onChange: (target: string) => void; onPick: () => void }) {
+  const [typing, setTyping] = useState(false);
+  if (target !== "" && !isUrl(target) && !typing) {
+    return (
+      <div className="flex gap-1.5">
+        <div className={cn(fieldClass, "flex h-7 items-center gap-2 pr-0.5 pl-2")} title={target}>
+          <AppIcon path={target} />
+          <span className="min-w-0 flex-1 truncate">{appName(target) || fileName(target)}</span>
+          <UIButton
+            variant="ghost"
+            size="icon-sm"
+            className="size-6"
+            aria-label={t.clear}
+            onClick={() => {
+              setTyping(true);
+              onChange("");
+            }}
+          >
+            <XIcon className="size-3" />
+          </UIButton>
+        </div>
+        <UIButton onClick={onPick}>{t.change}</UIButton>
+      </div>
+    );
+  }
+  return (
+    <div className="flex gap-1.5">
+      <Input
+        aria-label={t.actions.open}
+        placeholder={t.openPlaceholder}
+        value={target}
+        spellCheck={false}
+        autoFocus={autoFocus || typing}
+        onChange={(event) => {
+          setTyping(true);
+          onChange(event.target.value);
+        }}
+        onBlur={() => setTyping(false)}
+      />
+      <UIButton onClick={onPick}>{t.choose}</UIButton>
+    </div>
+  );
+}
+
+function imageLabel(icon: Icon | undefined): string {
+  switch (icon?.type) {
+    case undefined:
+      return t.none;
+    case "builtin":
+      return icon.name;
+    case "emoji":
+      return icon.value;
+    case "image":
+      return fileName(icon.path);
+    case "app_icon":
+      return t.appIcon;
+  }
+}
+
+// The current image and a "Change" button that opens every way to set one.
+function ImageField({ button, image, onIcon, onError }: { button: Button; image: string | undefined; onIcon: (icon: Icon | undefined) => void; onError: (message: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const icon = button.icon;
+  const target = button.action?.type === "open" ? button.action.target : "";
+  const set = (next: Icon | undefined) => {
+    onIcon(next);
+    setOpen(false);
+  };
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const { path } = await api.upload(file);
+      set({ type: "image", path });
+    } catch (failure) {
+      onError(describe(failure));
+    }
+  };
+  return (
+    <div className="flex items-center gap-3">
+      <span
+        className={cn("relative size-10 shrink-0 overflow-hidden rounded-[22%] bg-key", prefersDarkGlyph(button.background_color) ? "text-black" : "text-white")}
+        style={button.background_color ? { background: button.background_color } : undefined}
+      >
+        {image && <img className="absolute inset-[14%] size-[72%] object-contain" src={imageUrl(image)} alt="" draggable={false} />}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">{imageLabel(icon)}</span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger render={<UIButton size="sm" />}>{t.change}</PopoverTrigger>
+        <PopoverContent side="left" align="start" sideOffset={16} className="w-80 p-2">
+          <Tabs defaultValue={icon?.type ?? "builtin"}>
+            <TabsList>
+              <TabsTab value="builtin">{t.icon}</TabsTab>
+              <TabsTab value="emoji">{t.emoji}</TabsTab>
+              <TabsTab value="image">{t.picture}</TabsTab>
+              <TabsTab value="app_icon" disabled={!opensFile(button)}>
+                {t.appIcon}
+              </TabsTab>
+            </TabsList>
+            <TabsPanel value="builtin">
+              <IconPicker button={button} onPick={(name) => set({ type: "builtin", name })} />
+            </TabsPanel>
+            <TabsPanel value="emoji">
+              <Input
+                autoFocus
+                className="h-10 w-16 text-center text-2xl"
+                aria-label={t.emoji}
+                placeholder="🚀"
+                defaultValue={icon?.type === "emoji" ? icon.value : ""}
+                onChange={(event) => onIcon(event.target.value ? { type: "emoji", value: event.target.value } : undefined)}
+                onKeyDown={(event) => event.key === "Enter" && setOpen(false)}
+              />
+            </TabsPanel>
+            <TabsPanel value="image">
+              <label className={buttonVariants({ className: "w-fit cursor-default has-focus-visible:ring-2 has-focus-visible:ring-ring/40" })}>
+                <input type="file" accept="image/*" className="sr-only" onChange={(event) => void upload(event.target.files?.[0])} />
+                {t.chooseFile}
+              </label>
+            </TabsPanel>
+            <TabsPanel value="app_icon" className="flex items-center gap-3">
+              {target && <AppIcon path={target} className="size-10" />}
+              <UIButton onClick={() => set({ type: "app_icon" })}>{t.useAppIcon}</UIButton>
+            </TabsPanel>
+          </Tabs>
+          {icon && (
+            <div className="mt-2 border-t pt-1.5">
+              <UIButton variant="ghost" size="sm" className="text-muted-foreground" onClick={() => set(undefined)}>
+                {t.removeImage}
+              </UIButton>
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
 function ShortcutField({ value, onChange }: { value: string; onChange: (name: string) => void }) {
   const [names, setNames] = useState<string[]>([]);
   useEffect(() => {
@@ -302,21 +409,12 @@ function ShortcutField({ value, onChange }: { value: string; onChange: (name: st
   }, []);
   return (
     <>
-      <input list="shortcut-names" aria-label={t.actions.macos_shortcut} placeholder={t.shortcutPlaceholder} value={value} onChange={(event) => onChange(event.target.value)} />
+      <Input list="shortcut-names" aria-label={t.actions.macos_shortcut} placeholder={t.shortcutPlaceholder} value={value} onChange={(event) => onChange(event.target.value)} />
       <datalist id="shortcut-names">
         {names.map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>
     </>
-  );
-}
-
-export function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="section">
-      <h3>{title}</h3>
-      {children}
-    </section>
   );
 }

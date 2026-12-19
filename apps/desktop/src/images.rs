@@ -138,7 +138,7 @@ fn place(image: &RgbaImage) -> RgbaImage {
     canvas
 }
 
-fn encode(image: &RgbaImage) -> Vec<u8> {
+pub fn encode(image: &RgbaImage) -> Vec<u8> {
     let mut bytes = Vec::new();
     image.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png).expect("encoding PNG into memory cannot fail");
     bytes
@@ -152,7 +152,7 @@ mod tests {
     use crate::{
         config::Color,
         keys::Hotkey,
-        os::{Failure, RunningApp},
+        os::{Failure, InstalledApp, RunningApp},
     };
 
     struct Canvas;
@@ -194,10 +194,13 @@ mod tests {
         fn running_apps(&self) -> Vec<RunningApp> {
             Vec::new()
         }
+        fn installed_apps(&self) -> Vec<InstalledApp> {
+            Vec::new()
+        }
     }
 
     fn button(icon: Icon, background: Option<u32>) -> Button {
-        Button { id: "b".into(), title: String::new(), icon: Some(icon), background_color: background.map(Color), action: None, folder: None }
+        Button { id: "b".into(), slot: 0, title: String::new(), icon: Some(icon), background_color: background.map(Color), action: None, folder: None }
     }
 
     fn decode(image: &Image) -> RgbaImage {

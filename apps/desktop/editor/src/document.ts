@@ -6,11 +6,11 @@ const HISTORY_LIMIT = 200;
 const MERGE_WINDOW = 1500;
 
 export type Change = (update: (config: Config) => Config | null, merge?: string) => void;
+export type Step = { before: Config; after: Config } | null;
 
 export function useDocument() {
   const [config, setConfig] = useState<Config | null>(null);
   const [previews, setPreviews] = useState<Record<string, string>>({});
-  const [desktopName, setDesktopName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const current = useRef<Config | null>(null);
   const past = useRef<Config[]>([]);
@@ -24,7 +24,6 @@ export function useDocument() {
         current.current = state.config;
         setConfig(state.config);
         setPreviews(state.previews);
-        setDesktopName(state.desktop_name);
       },
       (failure: unknown) => setError(describe(failure)),
     );
@@ -77,14 +76,15 @@ export function useDocument() {
   );
 
   const step = useCallback(
-    (from: { current: Config[] }, to: { current: Config[] }) => {
+    (from: { current: Config[] }, to: { current: Config[] }): Step => {
       const target = from.current.at(-1);
       const base = current.current;
-      if (!target || !base) return;
+      if (!target || !base) return null;
       from.current = from.current.slice(0, -1);
       to.current = [...to.current, base];
       lastMerge.current = null;
       apply(target);
+      return { before: base, after: target };
     },
     [apply],
   );
@@ -92,5 +92,5 @@ export function useDocument() {
   const undo = useCallback(() => step(past, future), [step]);
   const redo = useCallback(() => step(future, past), [step]);
 
-  return { config, previews, desktopName, error, setError, change, undo, redo };
+  return { config, previews, error, setError, change, undo, redo };
 }

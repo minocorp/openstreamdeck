@@ -8,179 +8,319 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
-  type DragStartEvent,
 } from "@dnd-kit/core";
-import { useState } from "react";
+import { CaretRightIcon, PlusIcon } from "@phosphor-icons/react";
+import { cn } from "cn";
+import { Fragment, useState } from "react";
+import { ActionPicker, type Choice, type NewKey } from "./ActionPicker";
+import { describe } from "./api";
 import type { Button } from "./generated/Button";
 import type { Page } from "./generated/Page";
 import { t } from "./i18n";
 import { KeyFace } from "./KeyFace";
-import { PAGE_SIZE, type Target } from "./model";
+import { buttonAt, PAGE_SIZE, type Cell, type Target } from "./model";
+import { summarize } from "./summary";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 type Props = {
   trail: string[];
   inFolder: boolean;
   pages: Page[];
-  page: number;
   previews: Record<string, string>;
   selected: string | null;
-  onSelect: (id: string) => void;
-  onAdd: () => void;
+  canPaste: boolean;
+  onSelect: (id: string | null) => void;
+  onCreate: (cell: Cell, key: NewKey) => void;
   onOpen: (id: string) => void;
+  onRemove: (id: string) => void;
+  onDuplicate: (id: string) => void;
+  onCopy: (id: string, cut: boolean) => void;
+  onPaste: () => void;
+  onRun: (id: string) => void;
   onTrail: (depth: number) => void;
-  onPage: (page: number) => void;
   onAddPage: () => void;
-  onRemovePage: () => void;
-  onMove: (from: { page: number; index: number }, target: Target) => void;
+  onRemovePage: (page: number) => void;
+  onMove: (id: string, target: Target) => void;
+  onError: (message: string) => void;
 };
 
+const ring = "ring-2 ring-deck-foreground ring-offset-2 ring-offset-deck";
+const focus = "outline-none focus-visible:ring-2 focus-visible:ring-deck-foreground/50 focus-visible:ring-offset-2 focus-visible:ring-offset-deck";
+const opened = "data-popup-open:ring-2 data-popup-open:ring-deck-foreground data-popup-open:ring-offset-2 data-popup-open:ring-offset-deck";
+const target = "ring-2 ring-deck-foreground/60 ring-offset-2 ring-offset-deck";
+// Wide enough to use the space, small enough that one page fits the window without scrolling.
+const deckWidth = "min(100%, 760px, calc((100vh - 150px) * 5 / 3 + 40px))";
+
 export function Deck(props: Props) {
-  const { trail, inFolder, pages, page, previews, selected } = props;
+  const { pages, previews } = props;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const [dragging, setDragging] = useState<Button | null>(null);
-  const buttons = pages[page]?.buttons ?? [];
-  const slots = PAGE_SIZE - (inFolder ? 1 : 0);
+  const [menuKey, setMenuKey] = useState<Button | null>(null);
 
-  const start = ({ active }: DragStartEvent) => setDragging(buttons.find((button) => button.id === active.id) ?? null);
+  const find = (id: string) => pages.flatMap((page) => page.buttons).find((button) => button.id === id) ?? null;
+
   const end = ({ active, over }: DragEndEvent) => {
     setDragging(null);
-    const index = buttons.findIndex((button) => button.id === active.id);
-    const target = over?.data.current as Target | undefined;
-    if (index < 0 || !target || (target.kind === "slot" && target.index === index)) return;
-    props.onMove({ page, index }, target);
+    const into = over?.data.current as Target | undefined;
+    if (into) props.onMove(String(active.id), into);
   };
 
   return (
-    <section className="deck-area">
-      <nav className="trail">
-        {trail.map((name, depth) =>
-          depth === trail.length - 1 ? (
-            <span key={depth} aria-current="page">
-              {name}
-            </span>
-          ) : (
-            <span key={depth}>
-              <button type="button" className="link" onClick={() => props.onTrail(depth)}>
-                {name}
-              </button>
-              <span className="separator" aria-hidden="true">
-                ›
-              </span>
-            </span>
-          ),
-        )}
-      </nav>
-      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={start} onDragEnd={end} onDragCancel={() => setDragging(null)}>
-        <div className="deck">
-          {inFolder && <BackKey onBack={() => props.onTrail(trail.length - 2)} />}
-          {Array.from({ length: slots }, (_, index) => {
-            const button = buttons[index];
-            return button ? (
-              <KeySlot
-                key={button.id}
-                button={button}
-                index={index}
-                image={previews[button.id]}
-                selected={button.id === selected}
-                onSelect={props.onSelect}
-                onOpen={props.onOpen}
-              />
-            ) : (
-              <EmptySlot key={`empty-${index}`} index={index} onAdd={props.onAdd} />
-            );
-          })}
-        </div>
-        <div className="pager">
-          {pages.length > 1 &&
-            pages.map((_, index) => <PageDot key={index} index={index} current={index === page} onPage={props.onPage} />)}
-          <button type="button" className="link" onClick={props.onAddPage}>
-            {t.addPage}
-          </button>
-          {pages.length > 1 && buttons.length === 0 && (
-            <button type="button" className="link" onClick={props.onRemovePage}>
-              {t.removePage}
+    <section
+      data-deck=""
+      className="min-h-full px-8 pb-12"
+      onClick={(event) => {
+        const clicked = event.target as Element;
+        if (event.currentTarget.contains(clicked) && !clicked.closest("button")) props.onSelect(null);
+      }}
+    >
+      <div className="mx-auto" style={{ width: deckWidth }}>
+      <Trail trail={props.trail} onTrail={props.onTrail} />
+      <TooltipProvider delay={600}>
+        <ContextMenu>
+          <ContextMenuTrigger
+            className="grid gap-6"
+            onContextMenuCapture={(event) => {
+              const id = (event.target as Element).closest("[data-key]")?.getAttribute("data-key");
+              const found = id ? find(id) : null;
+              setMenuKey(found);
+              if (found) props.onSelect(found.id);
+            }}
+          >
+            <DndContext
+              sensors={sensors}
+              collisionDetection={pointerWithin}
+              onDragStart={({ active }) => setDragging(find(String(active.id)))}
+              onDragEnd={end}
+              onDragCancel={() => setDragging(null)}
+            >
+              {pages.map((page, index) => (
+                <section key={index} className="group/page grid gap-2.5" aria-label={t.page(index + 1)}>
+                  {pages.length > 1 && (
+                    <div className="flex h-5 items-center gap-3 text-sm text-deck-faint tabular-nums">
+                      <span>{index + 1}</span>
+                      <span className="h-px flex-1 bg-deck-line" />
+                      {page.buttons.length === 0 && (
+                        <button
+                          type="button"
+                          className="rounded-sm opacity-0 outline-none group-hover/page:opacity-100 hover:text-deck-muted focus-visible:opacity-100"
+                          onClick={() => props.onRemovePage(index)}
+                        >
+                          {t.removePage}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-5 gap-2.5">
+                    {Array.from({ length: PAGE_SIZE }, (_, slot) => {
+                      if (slot === 0 && props.inFolder) return <BackKey key="back" page={index} onBack={() => props.onTrail(props.trail.length - 2)} />;
+                      const button = buttonAt(page, slot);
+                      return button ? (
+                        <KeySlot
+                          key={button.id}
+                          button={button}
+                          cell={{ page: index, slot }}
+                          image={previews[button.id]}
+                          selected={button.id === props.selected}
+                          dragging={dragging !== null}
+                          onSelect={props.onSelect}
+                          onOpen={props.onOpen}
+                        />
+                      ) : (
+                        <EmptySlot key={"empty-" + slot} cell={{ page: index, slot }} onCreate={props.onCreate} onError={props.onError} />
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+              <DragOverlay dropAnimation={null}>
+                {dragging && (
+                  <div className="relative size-full scale-105 rounded-[12%] shadow-[0_14px_30px_rgb(0_0_0/0.45)]">
+                    <KeyFace button={dragging} image={previews[dragging.id]} />
+                  </div>
+                )}
+              </DragOverlay>
+            </DndContext>
+            <button
+              type="button"
+              className={cn("flex h-10 items-center justify-center gap-1.5 rounded-lg border border-dashed border-deck-line text-sm text-deck-faint hover:text-deck-muted", focus)}
+              onClick={props.onAddPage}
+            >
+              <PlusIcon className="size-3.5" />
+              {t.addPage}
             </button>
-          )}
-        </div>
-        <DragOverlay className="drag-overlay" dropAnimation={null}>{dragging && <KeyFace button={dragging} image={previews[dragging.id]} />}</DragOverlay>
-      </DndContext>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            {menuKey ? (
+              <>
+                {menuKey.folder ? (
+                  <ContextMenuItem onClick={() => props.onOpen(menuKey.id)}>
+                    {t.openFolder}
+                    <ContextMenuShortcut>↩</ContextMenuShortcut>
+                  </ContextMenuItem>
+                ) : (
+                  menuKey.action && (
+                    <ContextMenuItem onClick={() => props.onRun(menuKey.id)}>
+                      {t.run}
+                      <ContextMenuShortcut>⌘R</ContextMenuShortcut>
+                    </ContextMenuItem>
+                  )
+                )}
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={() => props.onCopy(menuKey.id, true)}>
+                  {t.cut}
+                  <ContextMenuShortcut>⌘X</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => props.onCopy(menuKey.id, false)}>
+                  {t.copy}
+                  <ContextMenuShortcut>⌘C</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => props.onDuplicate(menuKey.id)}>
+                  {t.duplicate}
+                  <ContextMenuShortcut>⌘D</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={() => props.onRemove(menuKey.id)}>
+                  {t.deleteKey}
+                  <ContextMenuShortcut>⌫</ContextMenuShortcut>
+                </ContextMenuItem>
+              </>
+            ) : (
+              <>
+                <ContextMenuItem disabled={!props.canPaste} onClick={props.onPaste}>
+                  {t.paste}
+                  <ContextMenuShortcut>⌘V</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuItem onClick={props.onAddPage}>{t.addPage}</ContextMenuItem>
+              </>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
+      </TooltipProvider>
+      </div>
     </section>
+  );
+}
+
+function Trail({ trail, onTrail }: { trail: string[]; onTrail: (depth: number) => void }) {
+  return (
+    <nav className="flex h-14 items-center gap-2 text-lg font-semibold">
+      {trail.map((name, depth) =>
+        depth === trail.length - 1 ? (
+          <span key={depth} aria-current="page" className="truncate">
+            {name}
+          </span>
+        ) : (
+          <Fragment key={depth}>
+            <button type="button" className="truncate text-deck-muted outline-none hover:text-deck-foreground focus-visible:text-deck-foreground" onClick={() => onTrail(depth)}>
+              {name}
+            </button>
+            <CaretRightIcon className="size-3.5 shrink-0 text-deck-faint" aria-hidden="true" />
+          </Fragment>
+        ),
+      )}
+    </nav>
   );
 }
 
 function KeySlot(props: {
   button: Button;
-  index: number;
+  cell: Cell;
   image: string | undefined;
   selected: boolean;
+  dragging: boolean;
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
-  const { button, index } = props;
-  const target: Target = button.folder ? { kind: "folder", id: button.id } : { kind: "slot", index };
+  const { button, cell } = props;
+  const into: Target = button.folder ? { kind: "folder", id: button.id } : { kind: "slot", ...cell };
   const drag = useDraggable({ id: button.id });
-  const drop = useDroppable({ id: `slot-${index}`, data: target });
-  const classes = ["key", props.selected && "selected", drag.isDragging && "lifted", drop.isOver && !drag.isDragging && `over-${target.kind}`];
+  const drop = useDroppable({ id: "cell-" + cell.page + "-" + cell.slot, data: into });
+  const over = drop.isOver && !drag.isDragging;
+  const summary = summarize(button);
   return (
-    <button
-      {...drag.attributes}
-      {...drag.listeners}
-      type="button"
-      ref={(node) => {
-        drag.setNodeRef(node);
-        drop.setNodeRef(node);
-      }}
-      className={classes.filter(Boolean).join(" ")}
-      aria-pressed={props.selected}
-      aria-label={button.title || t.actions[button.folder ? "folder" : (button.action?.type ?? "none")]}
-      onClick={() => props.onSelect(button.id)}
-      onDoubleClick={() => button.folder && props.onOpen(button.id)}
-    >
-      <KeyFace button={button} image={props.image} />
-    </button>
+    <Tooltip>
+      <TooltipTrigger
+        {...drag.attributes}
+        {...drag.listeners}
+        render={<button type="button" />}
+        ref={(node: HTMLButtonElement | null) => {
+          drag.setNodeRef(node);
+          drop.setNodeRef(node);
+        }}
+        data-key={button.id}
+        className={cn(
+          "relative aspect-square touch-none rounded-[12%] transition-[scale,filter] duration-100 hover:brightness-[1.18]",
+          focus,
+          props.selected && ring,
+          drag.isDragging && "opacity-25",
+          over && (button.folder ? cn("scale-105", ring) : target),
+        )}
+        aria-pressed={props.selected}
+        aria-label={button.title || summary || t.blankKey}
+        onClick={() => props.onSelect(button.id)}
+        onDoubleClick={() => button.folder && props.onOpen(button.id)}
+      >
+        <KeyFace button={button} image={props.image} />
+      </TooltipTrigger>
+      {summary && !props.dragging && <TooltipContent>{summary}</TooltipContent>}
+    </Tooltip>
   );
 }
 
-function EmptySlot({ index, onAdd }: { index: number; onAdd: () => void }) {
-  const drop = useDroppable({ id: `slot-${index}`, data: { kind: "slot", index } satisfies Target });
+function EmptySlot(props: { cell: Cell; onCreate: (cell: Cell, key: NewKey) => void; onError: (message: string) => void }) {
+  const { cell } = props;
+  const drop = useDroppable({ id: "cell-" + cell.page + "-" + cell.slot, data: { kind: "slot", ...cell } satisfies Target });
+  const [open, setOpen] = useState(false);
+  const choose = async (choice: Choice) => {
+    setOpen(false);
+    try {
+      const chosen = typeof choice === "function" ? await choice() : choice;
+      if (chosen) props.onCreate(cell, chosen);
+    } catch (failure) {
+      props.onError(describe(failure));
+    }
+  };
   return (
-    <button type="button" ref={drop.setNodeRef} className={`key empty${drop.isOver ? " over-slot" : ""}`} aria-label={t.addKey} onClick={onAdd}>
-      <span className="face-box">
-        <span className="face">
-          <svg className="plus" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </span>
-      </span>
-    </button>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        ref={drop.setNodeRef}
+        aria-label={t.addKey}
+        className={cn(
+          "relative grid aspect-square place-items-center rounded-[12%] bg-key-empty text-transparent transition-[filter] duration-100 [container-type:size] hover:brightness-[1.4] hover:text-white/45 focus-visible:text-white/45 data-popup-open:text-white/45",
+          focus,
+          opened,
+          drop.isOver && cn(target, "text-white/45"),
+        )}
+      >
+        <PlusIcon className="size-[22cqw]" />
+      </PopoverTrigger>
+      <PopoverContent side="right" align="start" className="w-72">
+        <ActionPicker onChoose={(choice) => void choose(choice)} />
+      </PopoverContent>
+    </Popover>
   );
 }
 
-function BackKey({ onBack }: { onBack: () => void }) {
-  const drop = useDroppable({ id: "back", data: { kind: "parent" } satisfies Target });
-  return (
-    <button type="button" ref={drop.setNodeRef} className={`key back${drop.isOver ? " over-folder" : ""}`} aria-label={t.back} onClick={onBack}>
-      <span className="face-box">
-        <span className="face">
-          <svg className="back-arrow" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-function PageDot({ index, current, onPage }: { index: number; current: boolean; onPage: (page: number) => void }) {
-  const drop = useDroppable({ id: `page-${index}`, data: { kind: "page", page: index } satisfies Target });
+function BackKey({ page, onBack }: { page: number; onBack: () => void }) {
+  const drop = useDroppable({ id: "back-" + page, data: { kind: "parent" } satisfies Target });
   return (
     <button
       type="button"
       ref={drop.setNodeRef}
-      className={`dot${current ? " current" : ""}${drop.isOver ? " over" : ""}`}
-      aria-label={t.page(index + 1)}
-      aria-current={current ? "page" : undefined}
-      onClick={() => onPage(index)}
-    />
+      aria-label={t.back}
+      className={cn(
+        "relative grid aspect-square place-items-center rounded-[12%] bg-key text-white transition-[scale,filter] duration-100 [container-type:size] hover:brightness-[1.18]",
+        focus,
+        drop.isOver && cn("scale-105", ring),
+      )}
+      onClick={onBack}
+    >
+      <svg className="size-[34cqw]" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
   );
 }

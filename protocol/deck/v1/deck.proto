@@ -65,6 +65,8 @@ message Button {
   string image_id = 3;
   optional uint32 background_color = 4;
   Folder folder = 5;
+  // Cell on the 5x3 grid, counted from 0 in reading order. In a folder, cell 0 holds the back key.
+  uint32 slot = 6;
 }
 
 message Folder {
