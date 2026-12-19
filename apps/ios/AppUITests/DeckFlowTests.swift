@@ -17,6 +17,7 @@ final class DeckFlowTests: XCTestCase {
 
         let quick = app.buttons["Quick"]
         XCTAssertTrue(quick.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["Add Computer"].waitForNonExistence(timeout: 5))
         try await expect(quick, "isEnabled == true")
 
         app.buttons["Fail"].tap()
