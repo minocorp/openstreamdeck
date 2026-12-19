@@ -8,6 +8,10 @@
 	<string>OpenStreamDeck</string>
 	<key>CFBundleExecutable</key>
 	<string>openstreamdeck</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.openstreamdeck.desktop</string>
 	<key>CFBundleInfoDictionaryVersion</key>

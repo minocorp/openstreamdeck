@@ -24,6 +24,7 @@ targets:
     platform: iOS
     sources:
       - App
+      - path: ../../assets/AppIcon.icon
     dependencies:
       - package: DeckUI
       - package: DeckKit

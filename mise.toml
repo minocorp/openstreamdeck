@@ -42,9 +42,10 @@ depends = ["desktop:editor"]
 run = [
   "cargo build --release",
   "rm -rf target/OpenStreamDeck.app",
-  "mkdir -p target/OpenStreamDeck.app/Contents/MacOS",
+  "mkdir -p target/OpenStreamDeck.app/Contents/MacOS target/OpenStreamDeck.app/Contents/Resources",
   "cp macos/Info.plist target/OpenStreamDeck.app/Contents/",
   "cp target/release/openstreamdeck target/OpenStreamDeck.app/Contents/MacOS/",
+  "xcrun actool ../../assets/AppIcon.icon --compile target/OpenStreamDeck.app/Contents/Resources --platform macosx --target-device mac --minimum-deployment-target 13.0 --app-icon AppIcon --output-partial-info-plist target/AppIcon.plist --errors --warnings > /dev/null",
   "codesign --force --sign - target/OpenStreamDeck.app",
 ]
 
