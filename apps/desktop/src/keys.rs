@@ -1,0 +1,186 @@
+use std::{fmt, str::FromStr};
+
+pub const META: &str = if cfg!(windows) { "win" } else { "cmd" };
+
+const SYMBOLS: &str = "`-=[]\\;',./";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub meta: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    F(u8),
+    Left,
+    Up,
+    Right,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    Tab,
+    Enter,
+    Escape,
+    Space,
+    Backspace,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hotkey {
+    pub modifiers: Modifiers,
+    pub key: Key,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("no key")]
+    Empty,
+    #[error("unknown modifier \"{0}\"")]
+    Modifier(String),
+    #[error("modifier \"{0}\" appears twice")]
+    Repeated(String),
+    #[error("unknown key \"{0}\"")]
+    Key(String),
+}
+
+const NAMED: [(&str, Key); 14] = [
+    ("left", Key::Left),
+    ("up", Key::Up),
+    ("right", Key::Right),
+    ("down", Key::Down),
+    ("pageup", Key::PageUp),
+    ("pagedown", Key::PageDown),
+    ("home", Key::Home),
+    ("end", Key::End),
+    ("tab", Key::Tab),
+    ("enter", Key::Enter),
+    ("escape", Key::Escape),
+    ("space", Key::Space),
+    ("backspace", Key::Backspace),
+    ("delete", Key::Delete),
+];
+
+impl FromStr for Key {
+    type Err = Error;
+
+    fn from_str(name: &str) -> Result<Self, Error> {
+        let mut chars = name.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && (c.is_ascii_lowercase() || c.is_ascii_digit() || SYMBOLS.contains(c))
+        {
+            return Ok(Key::Char(c));
+        }
+        if let Some(number) = name.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
+            && (1..=19).contains(&number)
+            && !name.starts_with("f0")
+        {
+            return Ok(Key::F(number));
+        }
+        NAMED
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, key)| *key)
+            .ok_or_else(|| Error::Key(name.to_owned()))
+    }
+}
+
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Key::Char(c) => write!(f, "{c}"),
+            Key::F(n) => write!(f, "f{n}"),
+            named => {
+                let name = NAMED.iter().find(|(_, key)| key == named).map(|(n, _)| *n).unwrap_or_default();
+                f.write_str(name)
+            }
+        }
+    }
+}
+
+impl FromStr for Hotkey {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        let text = text.trim().to_ascii_lowercase();
+        let mut parts: Vec<&str> = text.split('+').collect();
+        let key = parts.pop().filter(|k| !k.is_empty()).ok_or(Error::Empty)?.parse()?;
+        let mut modifiers = Modifiers::default();
+        for part in parts {
+            let slot = match part {
+                p if p == META => &mut modifiers.meta,
+                "ctrl" => &mut modifiers.ctrl,
+                "alt" => &mut modifiers.alt,
+                "shift" => &mut modifiers.shift,
+                other => return Err(Error::Modifier(other.to_owned())),
+            };
+            if std::mem::replace(slot, true) {
+                return Err(Error::Repeated(part.to_owned()));
+            }
+        }
+        Ok(Hotkey { modifiers, key })
+    }
+}
+
+impl fmt::Display for Hotkey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let m = self.modifiers;
+        for (on, name) in [(m.meta, META), (m.ctrl, "ctrl"), (m.alt, "alt"), (m.shift, "shift")] {
+            if on {
+                write!(f, "{name}+")?;
+            }
+        }
+        write!(f, "{}", self.key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Result<Hotkey, Error> {
+        text.parse()
+    }
+
+    #[test]
+    fn parses_modifiers_and_key() {
+        let hotkey = parse(&format!("{META}+shift+4")).unwrap();
+        assert_eq!(hotkey.modifiers, Modifiers { meta: true, shift: true, ..Modifiers::default() });
+        assert_eq!(hotkey.key, Key::Char('4'));
+    }
+
+    #[test]
+    fn parses_every_documented_key() {
+        for name in ["a", "z", "0", "9", "f1", "f19", "`", "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/"] {
+            assert!(name.parse::<Key>().is_ok(), "{name}");
+        }
+        for (name, _) in NAMED {
+            assert_eq!(name.parse::<Key>().unwrap().to_string(), name);
+        }
+    }
+
+    #[test]
+    fn round_trips_in_canonical_order() {
+        let text = format!("shift+alt+ctrl+{META}+k");
+        assert_eq!(parse(&text).unwrap().to_string(), format!("{META}+ctrl+alt+shift+k"));
+        assert_eq!(parse("F5").unwrap().to_string(), "f5");
+    }
+
+    #[test]
+    fn rejects_invalid_input() {
+        assert_eq!(parse(""), Err(Error::Empty));
+        assert_eq!(parse("ctrl+"), Err(Error::Empty));
+        assert_eq!(parse("hyper+a"), Err(Error::Modifier("hyper".into())));
+        assert_eq!(parse("ctrl+ctrl+a"), Err(Error::Repeated("ctrl".into())));
+        assert_eq!(parse("ctrl+f20"), Err(Error::Key("f20".into())));
+        assert_eq!(parse("ctrl+f0"), Err(Error::Key("f0".into())));
+        assert_eq!(parse("ctrl+f01"), Err(Error::Key("f01".into())));
+        assert_eq!(parse("ctrl+ab"), Err(Error::Key("ab".into())));
+    }
+}

@@ -1,0 +1,212 @@
+use std::{
+    fs::File,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anyhow::Context;
+use objc2::MainThreadMarker;
+use openstreamdeck::{
+    app::{Core, Paths},
+    editor::Picker,
+    i18n::Lang,
+    os::{Native, Pick},
+    server::{self, Services},
+};
+use resvg::{tiny_skia, usvg};
+use tao::{
+    event::{Event, StartCause},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    platform::macos::{ActivationPolicy, EventLoopExtMacOS},
+};
+use tokio::sync::oneshot;
+use tray_icon::{
+    Icon, TrayIcon, TrayIconBuilder,
+    menu::{
+        CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem,
+        accelerator::{Accelerator, Code, Modifiers},
+    },
+};
+
+const PERMISSION_CHECK: Duration = Duration::from_secs(2);
+const ICON_PIXELS: u32 = 36;
+const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="#000"><rect x="0.5" y="0.5" width="4.6" height="4.6" rx="1.2"/><rect x="6.7" y="0.5" width="4.6" height="4.6" rx="1.2"/><rect x="12.9" y="0.5" width="4.6" height="4.6" rx="1.2"/><rect x="0.5" y="6.7" width="4.6" height="4.6" rx="1.2"/><rect x="6.7" y="6.7" width="4.6" height="4.6" rx="1.2"/><rect x="12.9" y="6.7" width="4.6" height="4.6" rx="1.2"/><rect x="0.5" y="12.9" width="4.6" height="4.6" rx="1.2"/><rect x="6.7" y="12.9" width="4.6" height="4.6" rx="1.2"/><rect x="12.9" y="12.9" width="4.6" height="4.6" rx="1.2"/></svg>"##;
+
+enum UserEvent {
+    Menu(MenuEvent),
+    Pick(Pick, oneshot::Sender<Option<String>>),
+    Sessions,
+}
+
+struct Items {
+    menu: Menu,
+    status: MenuItem,
+    open_editor: MenuItem,
+    connect: MenuItem,
+    permission: MenuItem,
+    permission_separator: PredefinedMenuItem,
+    login: CheckMenuItem,
+    quit: MenuItem,
+    permission_shown: bool,
+    icon: Option<TrayIcon>,
+}
+
+impl Items {
+    const PERMISSION_POSITION: usize = 5;
+
+    fn new(lang: Lang) -> anyhow::Result<Items> {
+        let items = Items {
+            menu: Menu::new(),
+            status: MenuItem::new("", false, None),
+            open_editor: MenuItem::new(lang.open_editor(), true, None),
+            connect: MenuItem::new(lang.connect_phone(), true, None),
+            permission: MenuItem::new(lang.allow_key_input(), true, None),
+            permission_separator: PredefinedMenuItem::separator(),
+            login: CheckMenuItem::new(lang.open_at_login(), true, Native::opens_at_login(), None),
+            quit: MenuItem::new(lang.quit(), true, Some(Accelerator::new(Modifiers::META, Code::KeyQ))),
+            permission_shown: false,
+            icon: None,
+        };
+        let entries: [&dyn IsMenuItem; 7] = [
+            &items.status,
+            &PredefinedMenuItem::separator(),
+            &items.open_editor,
+            &items.connect,
+            &PredefinedMenuItem::separator(),
+            &items.login,
+            &items.quit,
+        ];
+        items.menu.append_items(&entries)?;
+        Ok(items)
+    }
+
+    fn show_permission(&mut self, shown: bool) {
+        if shown == self.permission_shown {
+            return;
+        }
+        let result = if shown {
+            self.menu
+                .insert(&self.permission, Self::PERMISSION_POSITION)
+                .and_then(|()| self.menu.insert(&self.permission_separator, Self::PERMISSION_POSITION + 1))
+        } else {
+            self.menu.remove(&self.permission).and_then(|()| self.menu.remove(&self.permission_separator))
+        };
+        match result {
+            Ok(()) => self.permission_shown = shown,
+            Err(error) => tracing::warn!("menu update failed: {error}"),
+        }
+    }
+}
+
+pub fn run() -> anyhow::Result<()> {
+    tracing_subscriber::fmt::init();
+    let lang = Lang::system();
+    let paths = Paths::system().context("no Application Support folder")?;
+    std::fs::create_dir_all(&paths.root)?;
+    let lock = File::create(paths.root.join("running.lock"))?;
+    if lock.try_lock().is_err() {
+        tracing::info!("OpenStreamDeck is already running");
+        return Ok(());
+    }
+    let core = Core::open(paths, lang, Arc::new(Native))?;
+    let runtime = tokio::runtime::Runtime::new()?;
+
+    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    event_loop.set_activation_policy(ActivationPolicy::Accessory);
+    let proxy = event_loop.create_proxy();
+    MenuEvent::set_event_handler(Some({
+        let proxy = proxy.clone();
+        Arc::new(move |event| {
+            let _ = proxy.send_event(UserEvent::Menu(event));
+        })
+    }));
+    let picker: Picker = {
+        let proxy = proxy.clone();
+        Arc::new(move |kind| {
+            let (reply, picked) = oneshot::channel();
+            let _ = proxy.send_event(UserEvent::Pick(kind, reply));
+            picked
+        })
+    };
+
+    let services = runtime.block_on(server::start(core.clone(), Some(picker)))?;
+    runtime.spawn({
+        let mut sessions = core.sessions();
+        async move {
+            while sessions.changed().await.is_ok() {
+                if proxy.send_event(UserEvent::Sessions).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    core.set_front_app(Native::front_app());
+    let front_app_observer = Native::observe_front_app({
+        let core = core.clone();
+        move |app| core.set_front_app(app)
+    });
+
+    let mut items = Items::new(lang)?;
+    event_loop.run(move |event, _, control_flow| {
+        let _keep = (&runtime, &front_app_observer, &lock);
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK);
+        match event {
+            Event::NewEvents(StartCause::Init) => {
+                items.status.set_text(status(&core, &services));
+                items.show_permission(!core.os.can_post_events());
+                items.icon = TrayIconBuilder::new()
+                    .with_menu(Box::new(items.menu.clone()))
+                    .with_icon_templated(icon())
+                    .with_tooltip("OpenStreamDeck")
+                    .build()
+                    .inspect_err(|error| tracing::error!("menu bar icon failed: {error}"))
+                    .ok();
+            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => items.show_permission(!core.os.can_post_events()),
+            Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
+            Event::UserEvent(UserEvent::Pick(kind, reply)) => {
+                let _ = reply.send(MainThreadMarker::new().and_then(|mtm| Native::pick(mtm, kind)));
+            }
+            Event::UserEvent(UserEvent::Menu(event)) => {
+                let id = event.id();
+                if id == items.open_editor.id() {
+                    Native::open_url(&services.editor.url(None));
+                } else if id == items.connect.id() {
+                    Native::open_url(&services.editor.url(Some("pair")));
+                } else if id == items.permission.id() {
+                    Native::request_post_events();
+                } else if id == items.login.id() {
+                    if let Err(error) = Native::set_opens_at_login(!Native::opens_at_login()) {
+                        tracing::warn!("login item change failed: {error}");
+                    }
+                    items.login.set_checked(Native::opens_at_login());
+                } else if id == items.quit.id() {
+                    services.stop();
+                    items.icon = None;
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            _ => {}
+        }
+    })
+}
+
+fn status(core: &Core, services: &Services) -> String {
+    match &services.phone {
+        Ok(_) => core.lang.phones_connected(Core::connected_count(&core.sessions().borrow())),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(core.config().port()),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn icon() -> Icon {
+    let tree = usvg::Tree::from_str(ICON_SVG, &usvg::Options::default(), &usvg::Resolvers::default()).expect("menu bar icon SVG is valid");
+    let mut pixmap = tiny_skia::Pixmap::new(ICON_PIXELS, ICON_PIXELS).expect("icon size is not zero");
+    let scale = ICON_PIXELS as f32 / 18.0;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let rgba = pixmap.pixels().iter().flat_map(|pixel| {
+        let color = pixel.demultiply();
+        [color.red(), color.green(), color.blue(), color.alpha()]
+    });
+    Icon::from_rgba(rgba.collect(), ICON_PIXELS, ICON_PIXELS).expect("icon buffer matches its size")
+}

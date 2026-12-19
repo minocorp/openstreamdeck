@@ -1,0 +1,373 @@
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    net::{IpAddr, Ipv4Addr},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::UNIX_EPOCH,
+};
+
+use bytes::Bytes;
+use serde::Serialize;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
+
+use crate::{
+    actions,
+    config::{self, Config, Invalid},
+    devices::{Device, Devices, Pairing},
+    i18n::Lang,
+    identity::Identity,
+    images::{Renderer, Source},
+    os::Os,
+    proto::{self, hello::Credential, rejected::Reason},
+};
+
+pub struct Paths {
+    pub root: PathBuf,
+}
+
+impl Paths {
+    pub fn system() -> Option<Paths> {
+        Some(Paths { root: dirs::data_dir()?.join("OpenStreamDeck") })
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.root.join("config.json")
+    }
+
+    pub fn identity(&self) -> PathBuf {
+        self.root.join("identity.json")
+    }
+
+    pub fn devices(&self) -> PathBuf {
+        self.root.join("devices.json")
+    }
+
+    pub fn images(&self) -> PathBuf {
+        self.root.join("images")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Shown {
+    pub profile: proto::Profile,
+    pub images: HashMap<String, Bytes>,
+}
+
+#[derive(Clone)]
+pub struct Session {
+    pub id: u64,
+    pub device_id: String,
+    pub closed: CancellationToken,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    #[ts(type = "number")]
+    pub paired_at: u64,
+    #[ts(type = "number | null")]
+    pub last_connected_at: Option<u64>,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+pub struct PairingInfo {
+    pub url: String,
+    #[ts(type = "number")]
+    pub expires_at: u64,
+}
+
+struct State {
+    config: Arc<Config>,
+    front_app: Option<String>,
+}
+
+pub struct Core {
+    pub lang: Lang,
+    pub os: Arc<dyn Os>,
+    pub identity: Identity,
+    pub desktop_name: String,
+    pub paths: Paths,
+    state: Mutex<State>,
+    shown: watch::Sender<Arc<Shown>>,
+    sessions: watch::Sender<Vec<Session>>,
+    devices: Mutex<Devices>,
+    pairing: Mutex<Pairing>,
+    renderer: Renderer,
+    next_session: AtomicU64,
+}
+
+impl Core {
+    pub fn open(paths: Paths, lang: Lang, os: Arc<dyn Os>) -> anyhow::Result<Arc<Core>> {
+        fs::create_dir_all(paths.images())?;
+        let config = match Config::load(&paths.config()) {
+            Ok(Some(config)) => config,
+            Ok(None) => {
+                let config = Config::new(lang.default_profile());
+                config.save(&paths.config())?;
+                config
+            }
+            Err(error) => {
+                tracing::warn!("config.json is unreadable, keeping it as config.invalid.json: {error:#}");
+                fs::rename(paths.config(), paths.root.join("config.invalid.json"))?;
+                let config = Config::new(lang.default_profile());
+                config.save(&paths.config())?;
+                config
+            }
+        };
+        let core = Arc::new(Core {
+            lang,
+            identity: Identity::load_or_create(&paths.identity())?,
+            devices: Mutex::new(Devices::load(&paths.devices())?),
+            desktop_name: os.computer_name(),
+            renderer: Renderer::new(os.clone()),
+            os,
+            paths,
+            state: Mutex::new(State { config: Arc::new(config), front_app: None }),
+            shown: watch::Sender::new(Arc::default()),
+            sessions: watch::Sender::new(Vec::new()),
+            pairing: Mutex::default(),
+            next_session: AtomicU64::new(1),
+        });
+        core.publish(&core.state.lock().unwrap());
+        Ok(core)
+    }
+
+    pub fn config(&self) -> Arc<Config> {
+        self.state.lock().unwrap().config.clone()
+    }
+
+    pub fn update_config(&self, config: Config) -> Result<Arc<Config>, ConfigError> {
+        config.validate()?;
+        config.save(&self.paths.config())?;
+        let config = Arc::new(config);
+        let mut state = self.state.lock().unwrap();
+        state.config = config.clone();
+        self.publish(&state);
+        self.renderer.retain(&self.sources(&config));
+        Ok(config)
+    }
+
+    pub fn set_front_app(&self, bundle_id: Option<String>) {
+        let mut state = self.state.lock().unwrap();
+        if state.front_app != bundle_id {
+            state.front_app = bundle_id;
+            self.publish(&state);
+        }
+    }
+
+    pub fn refresh_images(&self) {
+        self.renderer.refresh();
+        self.publish(&self.state.lock().unwrap());
+    }
+
+    pub fn shown(&self) -> watch::Receiver<Arc<Shown>> {
+        self.shown.subscribe()
+    }
+
+    pub fn previews(&self, config: &Config) -> BTreeMap<String, String> {
+        let mut previews = BTreeMap::new();
+        for_each_button(config, &mut |button| {
+            if let Some(image) = Source::of(button, &self.paths.root).and_then(|source| self.renderer.image(&source)) {
+                previews.insert(button.id.clone(), image.id);
+            }
+        });
+        previews
+    }
+
+    pub fn png(&self, image_id: &str) -> Option<Bytes> {
+        self.renderer.png(image_id)
+    }
+
+    pub fn start_pairing(&self, port: u16) -> PairingInfo {
+        let (code, expires) = self.pairing.lock().unwrap().start();
+        let hosts: Vec<String> = local_addresses().iter().map(ToString::to_string).collect();
+        PairingInfo {
+            url: format!(
+                "openstreamdeck://pair?id={}&host={}&port={port}&fp={}&code={code}",
+                self.identity.id,
+                hosts.join(","),
+                self.identity.fingerprint()
+            ),
+            expires_at: expires.duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs()),
+        }
+    }
+
+    pub fn cancel_pairing(&self) {
+        self.pairing.lock().unwrap().cancel();
+    }
+
+    pub fn admit(&self, hello: &proto::Hello) -> Result<(Device, String), Reason> {
+        let name = hello.device_name.trim();
+        match &hello.credential {
+            Some(Credential::Token(token)) => match self.devices.lock().unwrap().authenticate(token, name) {
+                Ok(Some(device)) => Ok((device, String::new())),
+                _ => Err(Reason::TokenInvalid),
+            },
+            Some(Credential::PairingCode(code)) if self.pairing.lock().unwrap().redeem(code) => {
+                let name = if name.is_empty() { "Phone" } else { name };
+                self.devices.lock().unwrap().pair(name).map_err(|_| Reason::PairingCodeInvalid)
+            }
+            Some(Credential::PairingCode(_)) => Err(Reason::PairingCodeInvalid),
+            None => Err(Reason::Unspecified),
+        }
+    }
+
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        let connected: HashSet<String> = self.sessions.borrow().iter().map(|session| session.device_id.clone()).collect();
+        self.devices
+            .lock()
+            .unwrap()
+            .list()
+            .iter()
+            .map(|device| DeviceInfo {
+                id: device.id.clone(),
+                name: device.name.clone(),
+                paired_at: device.paired_at,
+                last_connected_at: device.last_connected_at,
+                connected: connected.contains(&device.id),
+            })
+            .collect()
+    }
+
+    pub fn remove_device(&self, id: &str) -> std::io::Result<bool> {
+        let removed = self.devices.lock().unwrap().remove(id)?;
+        for session in self.sessions.borrow().iter().filter(|session| session.device_id == id) {
+            session.closed.cancel();
+        }
+        Ok(removed)
+    }
+
+    pub fn sessions(&self) -> watch::Receiver<Vec<Session>> {
+        self.sessions.subscribe()
+    }
+
+    pub fn connected_count(sessions: &[Session]) -> usize {
+        sessions.iter().map(|session| &session.device_id).collect::<HashSet<_>>().len()
+    }
+
+    pub fn open_session(self: &Arc<Self>, device_id: String) -> SessionGuard {
+        let session = Session { id: self.next_session.fetch_add(1, Ordering::Relaxed), device_id, closed: CancellationToken::new() };
+        self.sessions.send_modify(|sessions| sessions.push(session.clone()));
+        SessionGuard { core: self.clone(), session }
+    }
+
+    pub async fn press(&self, button_id: &str) -> Result<(), String> {
+        let config = self.config();
+        let button = config.button(button_id).ok_or_else(|| self.lang.button_not_found().to_owned())?;
+        actions::run(self.os.as_ref(), self.lang, button).await
+    }
+
+    fn publish(&self, state: &State) {
+        let profile = state.config.profile_for_app(state.front_app.as_deref());
+        let mut images = HashMap::new();
+        let shown = Shown {
+            profile: proto::Profile { id: profile.id.clone(), name: profile.name.clone(), pages: self.pages(&profile.pages, &mut images) },
+            images,
+        };
+        self.shown.send_if_modified(|current| {
+            let changed = current.profile != shown.profile;
+            if changed {
+                *current = Arc::new(shown);
+            }
+            changed
+        });
+    }
+
+    fn pages(&self, pages: &[config::Page], images: &mut HashMap<String, Bytes>) -> Vec<proto::Page> {
+        pages
+            .iter()
+            .map(|page| proto::Page { buttons: page.buttons.iter().map(|button| self.button(button, images)).collect() })
+            .collect()
+    }
+
+    fn button(&self, button: &config::Button, images: &mut HashMap<String, Bytes>) -> proto::Button {
+        let image = Source::of(button, &self.paths.root).and_then(|source| self.renderer.image(&source));
+        proto::Button {
+            id: button.id.clone(),
+            title: button.title.clone(),
+            image_id: image
+                .map(|image| {
+                    images.insert(image.id.clone(), image.png);
+                    image.id
+                })
+                .unwrap_or_default(),
+            background_color: button.background_color.map(|color| color.0),
+            folder: button.folder.as_ref().map(|folder| proto::Folder { pages: self.pages(&folder.pages, images) }),
+        }
+    }
+
+    fn sources(&self, config: &Config) -> HashSet<Source> {
+        let mut sources = HashSet::new();
+        for_each_button(config, &mut |button| sources.extend(Source::of(button, &self.paths.root)));
+        sources
+    }
+}
+
+pub struct SessionGuard {
+    core: Arc<Core>,
+    pub session: Session,
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        let id = self.session.id;
+        self.core.sessions.send_modify(|sessions| sessions.retain(|session| session.id != id));
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error(transparent)]
+    Invalid(#[from] Invalid),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+fn for_each_button<'a>(config: &'a Config, visit: &mut impl FnMut(&'a config::Button)) {
+    fn walk<'a>(pages: &'a [config::Page], visit: &mut impl FnMut(&'a config::Button)) {
+        for button in pages.iter().flat_map(|page| &page.buttons) {
+            visit(button);
+            if let Some(folder) = &button.folder {
+                walk(&folder.pages, visit);
+            }
+        }
+    }
+    for profile in &config.profiles {
+        walk(&profile.pages, visit);
+    }
+}
+
+pub fn local_addresses() -> Vec<Ipv4Addr> {
+    let mut addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| match interface.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() => Some(ip),
+            _ => None,
+        })
+        .collect();
+    addresses.sort_by_key(|ip| (!ip.is_private(), *ip));
+    addresses.dedup();
+    addresses
+}
+
+pub fn store_image(root: &Path, bytes: &[u8]) -> anyhow::Result<String> {
+    let png = crate::images::normalize(bytes)?;
+    let name = format!("{}.png", crate::images::content_id(&png));
+    let relative = format!("images/{name}");
+    let path = root.join(&relative);
+    if !path.exists() {
+        config::write_atomically(&path, &png)?;
+    }
+    Ok(relative)
+}

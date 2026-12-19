@@ -1,0 +1,106 @@
+#![allow(dead_code)]
+
+use std::{
+    path::Path,
+    process::Command,
+    sync::{Arc, Mutex},
+};
+
+use image::RgbaImage;
+use openstreamdeck::{
+    app::{Core, Paths},
+    config::{Config, MediaKey},
+    i18n::Lang,
+    keys::Hotkey,
+    os::{Failure, Os, RunningApp},
+};
+
+#[derive(Default)]
+pub struct Recorder {
+    pub log: Mutex<Vec<String>>,
+}
+
+impl Recorder {
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.log.lock().unwrap())
+    }
+
+    fn record(&self, entry: String) -> Result<(), Failure> {
+        self.log.lock().unwrap().push(entry);
+        Ok(())
+    }
+}
+
+impl Os for Recorder {
+    fn computer_name(&self) -> String {
+        "Test Mac".into()
+    }
+    fn can_post_events(&self) -> bool {
+        true
+    }
+    fn hotkey(&self, hotkey: Hotkey) -> Result<(), Failure> {
+        self.record(format!("hotkey {hotkey}"))
+    }
+    fn text(&self, text: &str) -> Result<(), Failure> {
+        self.record(format!("text {text}"))
+    }
+    fn media(&self, key: MediaKey) -> Result<(), Failure> {
+        self.record(format!("media {key:?}"))
+    }
+    fn shell(&self, command: &str) -> Command {
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", command]);
+        shell
+    }
+    fn open(&self, _: &str) -> Option<Command> {
+        None
+    }
+    fn shortcut(&self, _: &str) -> Option<Command> {
+        None
+    }
+    fn shortcuts(&self) -> Vec<String> {
+        vec!["Morning".into()]
+    }
+    fn emoji(&self, _: &str, size: u32) -> Option<RgbaImage> {
+        Some(RgbaImage::from_pixel(size, size, image::Rgba([255, 128, 0, 255])))
+    }
+    fn app_icon(&self, _: &Path, _: u32) -> Option<RgbaImage> {
+        None
+    }
+    fn running_apps(&self) -> Vec<RunningApp> {
+        vec![RunningApp { bundle_id: "com.figma.Desktop".into(), name: "Figma".into() }]
+    }
+}
+
+pub const CONFIG: &str = r##"{
+  "version": 1,
+  "default_profile_id": "p_default",
+  "profiles": [
+    {
+      "id": "p_default",
+      "name": "Default",
+      "pages": [
+        {
+          "buttons": [
+            { "id": "b_capture", "title": "Capture", "icon": { "type": "builtin", "name": "camera" }, "background_color": "#1E6EF4", "action": { "type": "hotkey", "keys": "cmd+shift+4" } },
+            { "id": "b_rocket", "title": "Deploy", "icon": { "type": "emoji", "value": "🚀" }, "action": { "type": "shell", "command": "echo deploy failed >&2; exit 1" } },
+            { "id": "b_exit", "title": "Exit", "action": { "type": "shell", "command": "exit 3" } },
+            { "id": "b_media", "title": "Media", "icon": { "type": "builtin", "name": "music-notes" }, "folder": { "pages": [ { "buttons": [ { "id": "b_play", "title": "Play", "icon": { "type": "builtin", "name": "play" }, "action": { "type": "media", "key": "play_pause" } } ] } ] } }
+          ]
+        }
+      ]
+    },
+    { "id": "p_figma", "name": "Figma", "auto_switch": { "apps": ["com.figma.Desktop"] }, "pages": [ { "buttons": [ { "id": "b_text", "title": "Hi", "action": { "type": "text", "text": "hello" } } ] } ] }
+  ]
+}"##;
+
+pub fn config() -> Config {
+    serde_json::from_str(CONFIG).unwrap()
+}
+
+pub fn core(directory: &Path) -> (Arc<Core>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    config().save(&directory.join("config.json")).unwrap();
+    let core = Core::open(Paths { root: directory.to_owned() }, Lang::En, recorder.clone()).unwrap();
+    (core, recorder)
+}

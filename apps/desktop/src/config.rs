@@ -1,0 +1,432 @@
+use std::{
+    collections::HashSet,
+    fmt, fs, io,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use ts_rs::TS;
+
+use crate::{icons, keys::Hotkey};
+
+pub const VERSION: u32 = 1;
+pub const DEFAULT_PORT: u16 = 33250;
+pub const PAGE_SIZE: usize = 15;
+pub const FOLDER_PAGE_SIZE: usize = PAGE_SIZE - 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Config {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub port: Option<u16>,
+    pub default_profile_id: String,
+    pub profiles: Vec<Profile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auto_switch: Option<AutoSwitch>,
+    pub pages: Vec<Page>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AutoSwitch {
+    pub apps: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Page {
+    #[serde(default)]
+    pub buttons: Vec<Button>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Button {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<Icon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, as = "Option<String>")]
+    pub background_color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action: Option<Action>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<Folder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Folder {
+    pub pages: Vec<Page>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Icon {
+    Builtin { name: String },
+    AppIcon,
+    Emoji { value: String },
+    Image { path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Action {
+    Hotkey {
+        keys: String,
+    },
+    Open {
+        target: String,
+    },
+    Text {
+        text: String,
+    },
+    Media {
+        key: MediaKey,
+    },
+    MacosShortcut {
+        name: String,
+    },
+    Shell {
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        working_directory: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MediaKey {
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Color(pub u32);
+
+impl fmt::Display for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:06X}", self.0)
+    }
+}
+
+impl Serialize for Color {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.strip_prefix('#')
+            .filter(|hex| hex.len() == 6)
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .map(Color)
+            .ok_or_else(|| de::Error::custom(format!("expected #RRGGBB, got {text}")))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Invalid {
+    #[error("unsupported config version {0}")]
+    Version(u32),
+    #[error("there are no profiles")]
+    NoProfiles,
+    #[error("an id is empty")]
+    EmptyId,
+    #[error("id {0} is used more than once")]
+    DuplicateId(String),
+    #[error("default profile {0} does not exist")]
+    MissingDefault(String),
+    #[error("{0} has no pages")]
+    NoPages(String),
+    #[error("a page holds {count} buttons, at most {max} fit")]
+    PageFull { count: usize, max: usize },
+    #[error("button {0} has both an action and a folder")]
+    ActionAndFolder(String),
+    #[error("button {id}: {reason}")]
+    Hotkey { id: String, reason: crate::keys::Error },
+    #[error("button {0} uses an unknown icon")]
+    UnknownIcon(String),
+}
+
+impl Config {
+    pub fn new(default_profile_name: &str) -> Config {
+        Config {
+            version: VERSION,
+            port: None,
+            default_profile_id: "default".into(),
+            profiles: vec![Profile {
+                id: "default".into(),
+                name: default_profile_name.into(),
+                auto_switch: None,
+                pages: vec![Page::default()],
+            }],
+        }
+    }
+
+    pub fn load(path: &Path) -> anyhow::Result<Option<Config>> {
+        match fs::read(path) {
+            Ok(bytes) => {
+                let config: Config = serde_json::from_slice(&bytes)?;
+                config.validate()?;
+                Ok(Some(config))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut json = serde_json::to_vec_pretty(self)?;
+        json.push(b'\n');
+        write_atomically(path, &json)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(DEFAULT_PORT)
+    }
+
+    pub fn profile(&self, id: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|profile| profile.id == id)
+    }
+
+    pub fn profile_for_app(&self, bundle_id: Option<&str>) -> &Profile {
+        bundle_id
+            .and_then(|bundle| {
+                self.profiles
+                    .iter()
+                    .find(|profile| profile.auto_switch.as_ref().is_some_and(|switch| switch.apps.iter().any(|app| app == bundle)))
+            })
+            .or_else(|| self.profile(&self.default_profile_id))
+            .unwrap_or(&self.profiles[0])
+    }
+
+    pub fn button(&self, id: &str) -> Option<&Button> {
+        fn find<'a>(pages: &'a [Page], id: &str) -> Option<&'a Button> {
+            pages.iter().flat_map(|page| &page.buttons).find_map(|button| {
+                if button.id == id {
+                    Some(button)
+                } else {
+                    button.folder.as_ref().and_then(|folder| find(&folder.pages, id))
+                }
+            })
+        }
+        self.profiles.iter().find_map(|profile| find(&profile.pages, id))
+    }
+
+    pub fn validate(&self) -> Result<(), Invalid> {
+        if self.version != VERSION {
+            return Err(Invalid::Version(self.version));
+        }
+        if self.profiles.is_empty() {
+            return Err(Invalid::NoProfiles);
+        }
+        let mut profile_ids = HashSet::new();
+        let mut button_ids = HashSet::new();
+        for profile in &self.profiles {
+            claim(&mut profile_ids, &profile.id)?;
+            validate_pages(&profile.pages, &profile.name, PAGE_SIZE, &mut button_ids)?;
+        }
+        if !profile_ids.contains(self.default_profile_id.as_str()) {
+            return Err(Invalid::MissingDefault(self.default_profile_id.clone()));
+        }
+        Ok(())
+    }
+}
+
+fn claim<'a>(ids: &mut HashSet<&'a str>, id: &'a str) -> Result<(), Invalid> {
+    if id.is_empty() {
+        return Err(Invalid::EmptyId);
+    }
+    if !ids.insert(id) {
+        return Err(Invalid::DuplicateId(id.to_owned()));
+    }
+    Ok(())
+}
+
+fn validate_pages<'a>(pages: &'a [Page], owner: &str, size: usize, ids: &mut HashSet<&'a str>) -> Result<(), Invalid> {
+    if pages.is_empty() {
+        return Err(Invalid::NoPages(owner.to_owned()));
+    }
+    for page in pages {
+        if page.buttons.len() > size {
+            return Err(Invalid::PageFull { count: page.buttons.len(), max: size });
+        }
+        for button in &page.buttons {
+            claim(ids, &button.id)?;
+            validate_button(button)?;
+            if let Some(folder) = &button.folder {
+                validate_pages(&folder.pages, &button.id, FOLDER_PAGE_SIZE, ids)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_button(button: &Button) -> Result<(), Invalid> {
+    if button.action.is_some() && button.folder.is_some() {
+        return Err(Invalid::ActionAndFolder(button.id.clone()));
+    }
+    if let Some(Action::Hotkey { keys }) = &button.action {
+        keys.parse::<Hotkey>().map_err(|reason| Invalid::Hotkey { id: button.id.clone(), reason })?;
+    }
+    if let Some(Icon::Builtin { name }) = &button.icon
+        && !icons::contains(name)
+    {
+        return Err(Invalid::UnknownIcon(button.id.clone()));
+    }
+    Ok(())
+}
+
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    io::Write::write_all(&mut options.open(&temporary)?, bytes)?;
+    fs::rename(&temporary, path)
+}
+
+pub fn is_url(target: &str) -> bool {
+    target.contains("://") || target.starts_with("mailto:")
+}
+
+pub fn expand_home(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r##"{
+      "version": 1,
+      "default_profile_id": "p_default",
+      "profiles": [
+        {
+          "id": "p_default",
+          "name": "Default",
+          "pages": [
+            {
+              "buttons": [
+                { "id": "b_capture", "title": "Capture", "icon": { "type": "builtin", "name": "camera" }, "background_color": "#1E6EF4", "action": { "type": "hotkey", "keys": "cmd+shift+4" } },
+                { "id": "b_figma", "title": "Figma", "icon": { "type": "app_icon" }, "action": { "type": "open", "target": "/Applications/Figma.app" } },
+                { "id": "b_deploy", "title": "Deploy", "icon": { "type": "emoji", "value": "🚀" }, "action": { "type": "shell", "command": "make deploy", "working_directory": "~/code/app" } },
+                { "id": "b_media", "title": "Media", "icon": { "type": "builtin", "name": "music-notes" }, "folder": { "pages": [ { "buttons": [ { "id": "b_play", "title": "Play", "action": { "type": "media", "key": "play_pause" } } ] } ] } }
+              ]
+            }
+          ]
+        },
+        { "id": "p_figma", "name": "Figma", "auto_switch": { "apps": ["com.figma.Desktop"] }, "pages": [ { "buttons": [] } ] }
+      ]
+    }"##;
+
+    fn sample() -> Config {
+        serde_json::from_str(SAMPLE).unwrap()
+    }
+
+    #[test]
+    fn reads_the_documented_format() {
+        let config = sample();
+        assert_eq!(config.validate(), Ok(()));
+        assert_eq!(config.button("b_capture").unwrap().background_color, Some(Color(0x1E6EF4)));
+        assert_eq!(config.button("b_play").unwrap().action, Some(Action::Media { key: MediaKey::PlayPause }));
+        assert_eq!(config.port(), DEFAULT_PORT);
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let config = sample();
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains(r##""background_color":"#1E6EF4""##));
+        assert!(!json.contains("auto_switch\":null"));
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+    }
+
+    #[test]
+    fn picks_profiles_by_front_app() {
+        let config = sample();
+        assert_eq!(config.profile_for_app(Some("com.figma.Desktop")).id, "p_figma");
+        assert_eq!(config.profile_for_app(Some("com.apple.finder")).id, "p_default");
+        assert_eq!(config.profile_for_app(None).id, "p_default");
+    }
+
+    #[test]
+    fn rejects_inconsistent_configs() {
+        let mut config = sample();
+        let capture = config.profiles[0].pages[0].buttons[0].clone();
+        config.profiles[1].pages[0].buttons.push(capture);
+        assert_eq!(config.validate(), Err(Invalid::DuplicateId("b_capture".into())));
+
+        let mut config = sample();
+        config.default_profile_id = "nope".into();
+        assert_eq!(config.validate(), Err(Invalid::MissingDefault("nope".into())));
+
+        let mut config = sample();
+        let button = config.profiles[0].pages[0].buttons[0].clone();
+        config.profiles[1].pages[0].buttons = (0..16).map(|i| Button { id: format!("x{i}"), ..button.clone() }).collect();
+        assert_eq!(config.validate(), Err(Invalid::PageFull { count: 16, max: PAGE_SIZE }));
+
+        let mut config = sample();
+        let folder = config.profiles[0].pages[0].buttons[3].folder.as_mut().unwrap();
+        let play = folder.pages[0].buttons[0].clone();
+        folder.pages[0].buttons = (0..15).map(|i| Button { id: format!("f{i}"), ..play.clone() }).collect();
+        assert_eq!(config.validate(), Err(Invalid::PageFull { count: 15, max: FOLDER_PAGE_SIZE }));
+
+        let mut config = sample();
+        config.profiles[0].pages[0].buttons[3].action = Some(Action::Text { text: "x".into() });
+        assert_eq!(config.validate(), Err(Invalid::ActionAndFolder("b_media".into())));
+
+        let mut config = sample();
+        config.profiles[0].pages[0].buttons[0].action = Some(Action::Hotkey { keys: "cmd+nope".into() });
+        assert!(matches!(config.validate(), Err(Invalid::Hotkey { .. })));
+
+        let mut config = sample();
+        config.profiles[0].pages[0].buttons[0].icon = Some(Icon::Builtin { name: "nope".into() });
+        assert_eq!(config.validate(), Err(Invalid::UnknownIcon("b_capture".into())));
+    }
+
+    #[test]
+    fn rejects_malformed_colors() {
+        let json = SAMPLE.replace("#1E6EF4", "blue");
+        assert!(serde_json::from_str::<Config>(&json).is_err());
+    }
+
+    #[test]
+    fn saves_and_loads() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        assert!(Config::load(&path).unwrap().is_none());
+        sample().save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), Some(sample()));
+    }
+}
