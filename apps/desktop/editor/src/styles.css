@@ -19,7 +19,7 @@
   --deck: #000000;
   --key: #1f1f1f;
   --empty: #0f0f0f;
-  --caption: clamp(11px, 10cqw, 14px);
+  --caption: clamp(11px, 10cqw, 20px);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -352,7 +352,6 @@ button.key:focus-visible {
   font-weight: 600;
   line-height: 1.15;
   text-align: center;
-  text-shadow: 0 1px 1px rgb(0 0 0 / 0.25);
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -366,9 +365,8 @@ button.key:focus-visible {
 
 .face.text-only .caption {
   position: static;
-  font-size: clamp(11px, 17cqw, 26px);
+  font-size: clamp(11px, 17cqw, 36px);
   font-weight: 700;
-  text-shadow: none;
   -webkit-line-clamp: 3;
 }
 

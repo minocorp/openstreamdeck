@@ -112,10 +112,12 @@ extension EnvironmentValues {
 }
 
 struct KeyPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .environment(\.deckKeyIsPressed, configuration.isPressed)
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
             .animation(configuration.isPressed ? .easeOut(duration: 0.06) : .spring(response: 0.3, dampingFraction: 0.55), value: configuration.isPressed)
             .sensoryFeedback(.impact(weight: .medium), trigger: configuration.isPressed) { _, isPressed in
                 isPressed
@@ -138,9 +140,9 @@ struct KeyFace: View {
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.corner(side), style: .continuous) }
     private var pad: CGFloat { (side * 0.08).rounded() }
-    private var titleSize: CGFloat { min(max(side * 0.1, Self.minimumText), 14) }
+    private var titleSize: CGFloat { min(max(side * 0.1, Self.minimumText), 20) }
     static let minimumText: CGFloat = 11
-    private var bigTitleSize: CGFloat { max(min(side * 0.17, 26), Self.minimumText) }
+    private var bigTitleSize: CGFloat { max(min(side * 0.17, 36), Self.minimumText) }
 
     private var isFailed: Bool {
         if case .failed = status { true } else { false }
@@ -155,18 +157,15 @@ struct KeyFace: View {
     private var iconBox: CGFloat { caption == nil ? side : side * 0.76 }
     private var glyphSize: CGFloat { min(side * (caption == nil ? 0.5 : 0.4), 76) }
 
-    private var glass: Glass {
-        if isFailed || background != nil { return .regular.tint(fill).interactive() }
-        return .regular.interactive()
-    }
-
     private var fill: Color {
         if isFailed { return KeyColor.failure.color }
         return background?.color ?? DeckColor.key
     }
-    private var onFill: Color {
-        !isFailed && background?.prefersDarkGlyph == true ? .black : .white
+    private var prefersDarkGlyph: Bool {
+        !isFailed && background?.prefersDarkGlyph == true
     }
+    private var onFill: Color { prefersDarkGlyph ? .black : .white }
+    private var pressedTint: Color { prefersDarkGlyph ? .black.opacity(0.16) : .white.opacity(0.14) }
 
     var body: some View {
         ZStack {
@@ -183,11 +182,12 @@ struct KeyFace: View {
             }
         }
         .frame(width: side, height: side)
-        .glassEffect(glass, in: shape)
-        .overlay(shape.fill(Color.black.opacity(isPressed ? 0.18 : 0)))
+        .background(fill, in: shape)
+        .overlay(shape.fill(isPressed ? pressedTint : .clear))
         .contentShape(shape)
         .opacity(isEnabled ? 1 : 0.35)
         .animation(.easeInOut(duration: 0.2), value: status)
+        .animation(.easeInOut(duration: 0.25), value: isEnabled)
     }
 
     @ViewBuilder private var center: some View {
@@ -246,7 +246,6 @@ struct KeyFace: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(Self.minimumText / titleSize)
-                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
                     .padding(.horizontal, (pad * 0.75).rounded())
                     .padding(.bottom, pad)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
