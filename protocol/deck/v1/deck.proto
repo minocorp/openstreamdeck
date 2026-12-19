@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package deck.v1;
+
+option swift_prefix = "Deck";
+
+message PhoneMessage {
+  oneof body {
+    Hello hello = 1;
+    Press press = 2;
+  }
+}
+
+message DesktopMessage {
+  oneof body {
+    Welcome welcome = 1;
+    Rejected rejected = 2;
+    ShowProfile show_profile = 3;
+    PressResult press_result = 4;
+  }
+}
+
+message Hello {
+  string device_name = 1;
+
+  oneof credential {
+    string token = 2;
+    string pairing_code = 3;
+  }
+}
+
+message Welcome {
+  string desktop_name = 1;
+  string issued_token = 2;
+}
+
+message Rejected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_TOKEN_INVALID = 1;
+    REASON_PAIRING_CODE_INVALID = 2;
+  }
+
+  Reason reason = 1;
+}
+
+message ShowProfile {
+  Profile profile = 1;
+  map<string, bytes> images = 2;
+}
+
+message Profile {
+  string id = 1;
+  string name = 2;
+  repeated Page pages = 3;
+}
+
+message Page {
+  repeated Button buttons = 1;
+}
+
+message Button {
+  string id = 1;
+  string title = 2;
+  string image_id = 3;
+  optional uint32 background_color = 4;
+  Folder folder = 5;
+}
+
+message Folder {
+  repeated Page pages = 1;
+}
+
+message Press {
+  uint32 press_id = 1;
+  string button_id = 2;
+}
+
+message PressResult {
+  uint32 press_id = 1;
+  bool ok = 2;
+  string error_message = 3;
+}
