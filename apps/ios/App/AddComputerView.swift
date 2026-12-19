@@ -13,26 +13,33 @@ struct AddComputerView: View {
     }
 
     private var isConnecting: Bool { model.pairingLink != nil && failure == nil }
+    private var isScanning: Bool { model.pairingLink == nil && !model.didPair }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: DeckSpacing.xl) {
                 ZStack {
-                    if model.pairingLink == nil {
+                    if isScanning {
                         QRScanner(onCode: scanned)
                     } else {
                         Color.black
                     }
                     ScannerFrame()
-                        .stroke(isConnecting ? .yellow : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .frame(width: isConnecting ? 170 : 220, height: isConnecting ? 170 : 220)
+                        .stroke(isScanning ? .white : .yellow, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .frame(width: isScanning ? 220 : 170, height: isScanning ? 220 : 170)
                     if isConnecting {
                         ProgressView()
                             .controlSize(.large)
                             .tint(.white)
+                    } else if model.didPair {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 56, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
-                .animation(.spring(duration: 0.35), value: isConnecting)
+                .animation(.spring(duration: 0.35), value: isScanning)
+                .animation(.spring(duration: 0.35), value: model.didPair)
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: 440)
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -43,7 +50,7 @@ struct AddComputerView: View {
                     Text(detail)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .opacity(isConnecting ? 0 : 1)
+                        .opacity(isScanning || failure != nil ? 1 : 0)
                     if failure != nil {
                         Button("Scan Again", action: model.cancelPairing)
                             .buttonStyle(.borderedProminent)
@@ -64,13 +71,14 @@ struct AddComputerView: View {
                     Button("Cancel", role: .cancel) { dismiss() }
                 }
             }
-            .sensoryFeedback(.success, trigger: model.pairingLink) { _, link in link != nil }
+            .sensoryFeedback(.success, trigger: model.didPair) { _, paired in paired }
             .sensoryFeedback(.error, trigger: failure) { _, failure in failure != nil }
         }
     }
 
     private var headline: String {
         switch failure {
+        case nil where model.didPair: String(localized: "Connected")
         case nil where isConnecting: String(localized: "Connecting…")
         case nil where foreignCode: String(localized: "This isn't an OpenStreamDeck code")
         case nil: String(localized: "Scan the code on your Mac")

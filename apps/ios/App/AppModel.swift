@@ -22,6 +22,7 @@ final class AppModel {
     private(set) var currentID: String?
     private(set) var session: DeckSession?
     private(set) var pairingLink: PairingLink?
+    private(set) var didPair = false
     var sheet: Sheet?
     var keepAwake: Bool {
         didSet { defaults.set(keepAwake, forKey: Key.keepAwake) }
@@ -62,6 +63,7 @@ final class AppModel {
 
     func pair(_ link: PairingLink) {
         sheet = .add
+        didPair = false
         pairingLink = link
         let computer = Computer(link: link, name: computers.first { $0.id == link.desktopID }?.name ?? "")
         replace(with: DeckSession(computer: computer, credential: .pairingCode(link.code), deviceName: UIDevice.current.name) { [weak self] welcome in
@@ -70,6 +72,7 @@ final class AppModel {
     }
 
     func cancelPairing() {
+        didPair = false
         guard pairingLink != nil else { return }
         pairingLink = nil
         connect()
@@ -122,7 +125,11 @@ final class AppModel {
         save()
         if pairingLink != nil {
             pairingLink = nil
-            sheet = nil
+            didPair = true
+            Task {
+                try? await Task.sleep(for: .milliseconds(800))
+                if didPair { sheet = nil }
+            }
         }
     }
 

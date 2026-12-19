@@ -101,6 +101,16 @@
         }
       }
     },
+    "Connected": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결됨"
+          }
+        }
+      }
+    },
     "Connecting to %@…": {
       "localizations": {
         "ko": {
