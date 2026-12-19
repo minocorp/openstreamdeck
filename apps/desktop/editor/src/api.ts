@@ -1,0 +1,79 @@
+import type { Config } from "./generated/Config";
+import type { DeviceInfo } from "./generated/DeviceInfo";
+import type { EditorState } from "./generated/EditorState";
+import type { PairingQr } from "./generated/PairingQr";
+import type { Pick as PickKind } from "./generated/Pick";
+import type { Picked } from "./generated/Picked";
+import type { PickRequest } from "./generated/PickRequest";
+import type { Problem } from "./generated/Problem";
+import type { RunningApp } from "./generated/RunningApp";
+import type { Uploaded } from "./generated/Uploaded";
+import { t } from "./i18n";
+
+const KEY_STORAGE = "openstreamdeck.key";
+
+function readLaunch(): { key: string | null; screen: string | null } {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const key = params.get("key");
+  if (key) {
+    sessionStorage.setItem(KEY_STORAGE, key);
+    history.replaceState(null, "", location.pathname);
+  }
+  return { key: key ?? sessionStorage.getItem(KEY_STORAGE), screen: params.get("screen") };
+}
+
+export const launch = readLaunch();
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: BodyInit, type?: string): Promise<T> {
+  const headers: Record<string, string> = { "x-editor-key": launch.key ?? "" };
+  if (type) headers["content-type"] = type;
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { method, body: body ?? null, headers });
+  } catch {
+    throw new ApiError(0, t.offline);
+  }
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => null)) as Problem | null;
+    throw new ApiError(response.status, problem?.error ?? response.statusText);
+  }
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
+}
+
+export function describe(error: unknown): string {
+  if (!(error instanceof ApiError)) return String(error);
+  if (error.status === 0) return t.offline;
+  if (error.status === 401) return t.noKey;
+  if (error.status === 422) return t.notSaved(error.message);
+  if (error.status === 501) return t.pickUnavailable;
+  return error.message;
+}
+
+const json = "application/json";
+
+export const api = {
+  state: () => call<EditorState>("GET", "/state"),
+  save: (config: Config) => call<EditorState>("PUT", "/config", JSON.stringify(config), json),
+  icons: () => call<Record<string, string>>("GET", "/icons"),
+  devices: () => call<DeviceInfo[]>("GET", "/devices"),
+  removeDevice: (id: string) => call<void>("DELETE", `/devices/${encodeURIComponent(id)}`),
+  startPairing: () => call<PairingQr>("POST", "/pairing"),
+  cancelPairing: () => call<void>("DELETE", "/pairing"),
+  pick: (kind: PickKind) => call<Picked>("POST", "/pick", JSON.stringify({ kind } satisfies PickRequest), json),
+  apps: () => call<RunningApp[]>("GET", "/apps"),
+  shortcuts: () => call<string[]>("GET", "/shortcuts"),
+  upload: (file: Blob) => call<Uploaded>("POST", "/images", file, "application/octet-stream"),
+};
+
+export function imageUrl(id: string): string {
+  return `/api/images/${id}`;
+}
