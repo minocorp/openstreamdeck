@@ -1,0 +1,73 @@
+[tools]
+rust = "1.100.1"
+node = "26.15.1"
+pnpm = "12.29.0"
+protoc = "37.0"
+buf = "1.76.0"
+"spm:apple/swift-protobuf" = "1.44.0"
+xcodegen = "2.49.1"
+
+[tasks."protocol:lint"]
+description = "Check deck.proto against the Protobuf style rules"
+dir = "protocol"
+run = "buf lint"
+
+[tasks."desktop:types"]
+description = "Generate the editor's TypeScript types from the Rust config types"
+dir = "apps/desktop"
+run = "cargo test --lib export_bindings"
+
+[tasks."desktop:editor"]
+description = "Build the editor web app that the desktop app embeds"
+dir = "apps/desktop/editor"
+depends = ["desktop:types"]
+run = ["pnpm install --frozen-lockfile", "pnpm build"]
+
+[tasks."desktop:test"]
+description = "Lint and test the desktop app and the editor"
+dir = "apps/desktop"
+depends = ["desktop:editor"]
+run = ["cargo clippy --all-targets -- -D warnings", "cargo test", "pnpm --dir editor test"]
+
+[tasks."desktop:dev"]
+description = "Serve phones and the editor from a data folder: mise run desktop:dev <folder>"
+dir = "apps/desktop"
+depends = ["desktop:editor"]
+run = "cargo run --example dev --"
+
+[tasks."desktop:bundle"]
+description = "Build target/OpenStreamDeck.app"
+dir = "apps/desktop"
+depends = ["desktop:editor"]
+run = [
+  "cargo build --release",
+  "rm -rf target/OpenStreamDeck.app",
+  "mkdir -p target/OpenStreamDeck.app/Contents/MacOS",
+  "cp macos/Info.plist target/OpenStreamDeck.app/Contents/",
+  "cp target/release/openstreamdeck target/OpenStreamDeck.app/Contents/MacOS/",
+  "codesign --force --sign - target/OpenStreamDeck.app",
+]
+
+[tasks."ios:generate"]
+description = "Generate the Swift protocol code and the Xcode project"
+dir = "apps/ios"
+run = [
+  "mkdir -p DeckKit/Sources/DeckKit/Generated",
+  "protoc --swift_opt=Visibility=Public --swift_opt=FileNaming=DropPath --swift_out=DeckKit/Sources/DeckKit/Generated --proto_path=../../protocol ../../protocol/deck/v1/deck.proto",
+  "xcodegen generate",
+]
+
+[tasks."ios:test"]
+description = "Test DeckKit and DeckUI; DeckKit also talks to a desktop when OPENSTREAMDECK_EDITOR holds its editor link"
+dir = "apps/ios"
+depends = ["ios:generate"]
+run = [
+  "swift test --package-path DeckKit",
+  "cd DeckUI && xcodebuild -scheme DeckUI -destination 'platform=iOS Simulator,name=iPhone 17' test",
+]
+
+[tasks."ios:e2e"]
+description = "Drive the app against a desktop whose editor link is in OPENSTREAMDECK_EDITOR"
+dir = "apps/ios"
+depends = ["ios:generate"]
+run = "TEST_RUNNER_OPENSTREAMDECK_EDITOR=$OPENSTREAMDECK_EDITOR xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'platform=iOS Simulator,name=iPhone 17' test"
