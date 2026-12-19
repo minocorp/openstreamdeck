@@ -29,8 +29,9 @@ use tray_icon::{
 };
 
 const PERMISSION_CHECK: Duration = Duration::from_secs(2);
-const ICON_PIXELS: u32 = 36;
-const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="#000"><rect x="0.5" y="0.5" width="4.6" height="4.6" rx="1.2"/><rect x="6.7" y="0.5" width="4.6" height="4.6" rx="1.2"/><rect x="12.9" y="0.5" width="4.6" height="4.6" rx="1.2"/><rect x="0.5" y="6.7" width="4.6" height="4.6" rx="1.2"/><rect x="6.7" y="6.7" width="4.6" height="4.6" rx="1.2"/><rect x="12.9" y="6.7" width="4.6" height="4.6" rx="1.2"/><rect x="0.5" y="12.9" width="4.6" height="4.6" rx="1.2"/><rect x="6.7" y="12.9" width="4.6" height="4.6" rx="1.2"/><rect x="12.9" y="12.9" width="4.6" height="4.6" rx="1.2"/></svg>"##;
+const ICON_PIXELS: u32 = 25;
+const ICON_SCALE: f64 = 2.0;
+const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" fill="#000"><rect x="0" y="0" width="7" height="7" rx="1.8"/><rect x="9" y="0" width="7" height="7" rx="1.8"/><rect x="18" y="0" width="7" height="7" rx="1.8"/><rect x="0" y="9" width="7" height="7" rx="1.8"/><rect x="9" y="9" width="7" height="7" rx="1.8"/><rect x="18" y="9" width="7" height="7" rx="1.8"/><rect x="0" y="18" width="7" height="7" rx="1.8"/><rect x="9" y="18" width="7" height="7" rx="1.8"/><rect x="18" y="18" width="7" height="7" rx="1.8"/></svg>"##;
 
 enum UserEvent {
     Menu(MenuEvent),
@@ -202,11 +203,10 @@ fn status(core: &Core, services: &Services) -> String {
 fn icon() -> Icon {
     let tree = usvg::Tree::from_str(ICON_SVG, &usvg::Options::default(), &usvg::Resolvers::default()).expect("menu bar icon SVG is valid");
     let mut pixmap = tiny_skia::Pixmap::new(ICON_PIXELS, ICON_PIXELS).expect("icon size is not zero");
-    let scale = ICON_PIXELS as f32 / 18.0;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     let rgba = pixmap.pixels().iter().flat_map(|pixel| {
         let color = pixel.demultiply();
         [color.red(), color.green(), color.blue(), color.alpha()]
     });
-    Icon::from_rgba(rgba.collect(), ICON_PIXELS, ICON_PIXELS).expect("icon buffer matches its size")
+    Icon::from_rgba_with_scale(rgba.collect(), ICON_PIXELS, ICON_PIXELS, ICON_SCALE).expect("icon buffer matches its size")
 }
