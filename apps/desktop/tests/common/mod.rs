@@ -12,7 +12,7 @@ use openstreamdeck::{
     config::{Config, MediaKey},
     i18n::Lang,
     keys::Hotkey,
-    os::{Failure, Os, RunningApp},
+    os::{Failure, InstalledApp, Os, RunningApp},
 };
 
 #[derive(Default)]
@@ -69,6 +69,9 @@ impl Os for Recorder {
     }
     fn running_apps(&self) -> Vec<RunningApp> {
         vec![RunningApp { bundle_id: "com.figma.Desktop".into(), name: "Figma".into() }]
+    }
+    fn installed_apps(&self) -> Vec<InstalledApp> {
+        vec![InstalledApp { name: "Figma".into(), path: "/Applications/Figma.app".into(), bundle_id: "com.figma.Desktop".into() }]
     }
 }
 

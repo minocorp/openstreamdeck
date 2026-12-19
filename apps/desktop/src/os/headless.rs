@@ -2,7 +2,7 @@ use std::{path::Path, process::Command};
 
 use image::RgbaImage;
 
-use super::{Failure, Os, RunningApp};
+use super::{Failure, InstalledApp, Os, RunningApp};
 use crate::{config::MediaKey, keys::Hotkey};
 
 pub struct Headless;
@@ -59,6 +59,10 @@ impl Os for Headless {
     }
 
     fn running_apps(&self) -> Vec<RunningApp> {
+        Vec::new()
+    }
+
+    fn installed_apps(&self) -> Vec<InstalledApp> {
         Vec::new()
     }
 }

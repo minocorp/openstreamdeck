@@ -7,7 +7,7 @@ use std::{
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -24,7 +24,8 @@ use crate::{
     app::{self, ConfigError, Core, DeviceInfo},
     config::Config,
     icons,
-    os::{Pick, RunningApp},
+    images,
+    os::{InstalledApp, Pick, RunningApp},
 };
 
 pub const KEY_HEADER: &str = "x-editor-key";
@@ -129,6 +130,9 @@ fn router(editor: Editor) -> Router {
         .route("/pairing", post(start_pairing).delete(cancel_pairing))
         .route("/pick", post(pick))
         .route("/apps", get(running_apps))
+        .route("/apps/installed", get(installed_apps))
+        .route("/app-icon", get(app_icon))
+        .route("/press/{id}", post(press))
         .route("/shortcuts", get(shortcuts))
         .route_layer(middleware::from_fn_with_state(editor.clone(), require_key))
         .route("/images/{id}", get(image));
@@ -249,6 +253,37 @@ async fn pick(State(editor): State<Editor>, Json(request): Json<PickRequest>) ->
 
 async fn running_apps(State(editor): State<Editor>) -> Json<Vec<RunningApp>> {
     Json(blocking(move || editor.core.os.running_apps()).await)
+}
+
+async fn installed_apps(State(editor): State<Editor>) -> Json<Vec<InstalledApp>> {
+    Json(blocking(move || editor.core.os.installed_apps()).await)
+}
+
+#[derive(Deserialize)]
+struct IconQuery {
+    path: String,
+    size: Option<u32>,
+}
+
+async fn app_icon(State(editor): State<Editor>, Query(query): Query<IconQuery>) -> Response {
+    let size = query.size.unwrap_or(64).clamp(16, 256);
+    let png = blocking(move || {
+        let path = std::path::Path::new(&query.path);
+        let image = if path.is_absolute() && path.exists() { editor.core.os.app_icon(path, size) } else { None };
+        image.map(|image| images::encode(&image))
+    })
+    .await;
+    match png {
+        Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn press(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
+    match editor.core.press(&id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => problem(StatusCode::UNPROCESSABLE_ENTITY, message),
+    }
 }
 
 async fn shortcuts(State(editor): State<Editor>) -> Json<Vec<String>> {

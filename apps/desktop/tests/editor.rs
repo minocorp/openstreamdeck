@@ -82,6 +82,14 @@ async fn serves_icons_apps_shortcuts_and_pairing() {
     assert_eq!(icons.as_object().unwrap().len(), 1512);
     assert_eq!(editor.json(reqwest::Method::GET, "/api/apps").await, json!([{ "bundle_id": "com.figma.Desktop", "name": "Figma" }]));
     assert_eq!(editor.json(reqwest::Method::GET, "/api/shortcuts").await, json!(["Morning"]));
+    assert_eq!(editor.json(reqwest::Method::GET, "/api/apps/installed").await, json!([{ "name": "Figma", "path": "/Applications/Figma.app", "bundle_id": "com.figma.Desktop" }]));
+    let icon = editor.request(reqwest::Method::GET, "/api/app-icon?path=/Applications/Figma.app&size=999").send().await.unwrap();
+    assert_eq!(icon.status(), StatusCode::NOT_FOUND);
+
+    assert_eq!(editor.request(reqwest::Method::POST, "/api/press/b_capture").send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    let failed = editor.request(reqwest::Method::POST, "/api/press/b_exit").send().await.unwrap();
+    assert_eq!(failed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(failed.json::<Value>().await.unwrap()["error"].is_string());
 
     let pairing = editor.json(reqwest::Method::POST, "/api/pairing").await;
     let url = pairing["url"].as_str().unwrap();
