@@ -1,0 +1,322 @@
+import DeckKit
+import DeckUI
+import SwiftUI
+import UIKit
+
+struct DeckView: View {
+    static let capacity = 15
+
+    let session: DeckSession?
+    @State private var pages: [String: Int] = [:]
+
+    var body: some View {
+        let levels = session?.levels ?? []
+        let top = levels.last
+        ZStack {
+            DeckPager(session: session, pages: top?.pages ?? [], hasBackKey: levels.count > 1, page: page(of: top?.id))
+                .id(top?.id)
+                .transition(.opacity)
+        }
+        .animation(.easeOut(duration: 0.15), value: top?.id)
+        .onChange(of: levels.map(\.id)) { _, ids in
+            pages = pages.filter { ids.contains($0.key) }
+        }
+        .overlay {
+            if case .failed(let failure) = session?.state, failure == .tokenInvalid || failure == .incompatible {
+                DeckFailure(failure: failure, name: session?.computer.name ?? "")
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            DeckMenu()
+                .frame(width: DeckPager.barHeight, height: DeckPager.barHeight)
+                .padding(.trailing, DeckSpacing.sm)
+        }
+        .background(DeckColor.deck)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onChange(of: session?.announcedProfile) { _, name in
+            if let name { AccessibilityNotification.Announcement(String(localized: "\(name) Profile")).post() }
+        }
+    }
+
+    private func page(of level: String?) -> Binding<Int> {
+        Binding(
+            get: { level.flatMap { pages[$0] } ?? 0 },
+            set: { page in if let level { pages[level] = page } }
+        )
+    }
+}
+
+struct DeckPager: View {
+    static let barHeight: CGFloat = 48
+
+    let session: DeckSession?
+    let pages: [DeckPage]
+    let hasBackKey: Bool
+    @Binding var page: Int
+    @State private var dragX: CGFloat = 0
+    @State private var isPaging = false
+
+    private var count: Int { max(pages.count, 1) }
+    private var current: Int { min(page, count - 1) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                HStack(spacing: 0) {
+                    ForEach(0..<count, id: \.self) { index in
+                        grid(index < pages.count ? pages[index].buttons : [])
+                            .frame(width: width, height: proxy.size.height)
+                    }
+                }
+                .offset(x: -CGFloat(current) * width + dragX)
+                .simultaneousGesture(pageDrag(width: width), isEnabled: count > 1)
+            }
+            .clipped()
+            .environment(\.deckIsPaging, isPaging)
+
+            ZStack {
+                if let status = statusText {
+                    StatusLine(text: status)
+                        .transition(.opacity)
+                } else if let profile = session?.announcedProfile {
+                    Text("\(profile) Profile")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                } else if count > 1 {
+                    PageControl(count: count, current: Binding(
+                        get: { current },
+                        set: { newValue in withAnimation(.snappy) { page = newValue } }
+                    ))
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.25)),
+                        removal: .opacity.animation(.easeIn(duration: 0.1))
+                    ))
+                }
+            }
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, Self.barHeight)
+            .frame(height: Self.barHeight)
+            .animation(.easeInOut(duration: 0.2), value: statusText)
+            .animation(.easeInOut(duration: 0.2), value: session?.announcedProfile)
+        }
+        .background(DeckColor.deck)
+    }
+
+    private var statusText: String? {
+        guard let session else { return nil }
+        switch session.state {
+        case .connecting where session.computer.name.isEmpty:
+            return String(localized: "Connecting…")
+        case .connecting:
+            return String(localized: "Connecting to \(session.computer.name)…")
+        case .reconnecting:
+            return String(localized: "Disconnected · Reconnecting…")
+        case .connected, .failed:
+            return nil
+        }
+    }
+
+    private func grid(_ buttons: [DeckButton]) -> some View {
+        let shown = Array(buttons.prefix(DeckView.capacity - (hasBackKey ? 1 : 0)))
+        let used = shown.count + (hasBackKey ? 1 : 0)
+        return DeckGrid(capacity: DeckView.capacity) {
+            if hasBackKey, let session {
+                BackKey(session: session)
+            }
+            ForEach(shown, id: \.id) { button in
+                if let session {
+                    KeyCell(button: button, session: session)
+                }
+            }
+            ForEach(used..<DeckView.capacity, id: \.self) { _ in
+                DeckEmptyKey()
+            }
+        }
+        .padding(.horizontal, DeckSpacing.md)
+        .padding(.top, DeckSpacing.md)
+    }
+
+    private func pageDrag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard isPaging || abs(value.translation.width) > abs(value.translation.height) else { return }
+                isPaging = true
+                var x = value.translation.width
+                if (current == 0 && x > 0) || (current == count - 1 && x < 0) { x /= 3 }
+                dragX = x
+            }
+            .onEnded { value in
+                guard isPaging else { return }
+                let predicted = value.predictedEndTranslation.width
+                withAnimation(.snappy(duration: 0.3)) {
+                    if predicted < -width / 3 { page = min(current + 1, count - 1) }
+                    if predicted > width / 3 { page = max(current - 1, 0) }
+                    dragX = 0
+                }
+                DispatchQueue.main.async { isPaging = false }
+            }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var deckIsPaging: Bool = false
+}
+
+struct KeyCell: View {
+    let button: DeckButton
+    let session: DeckSession
+    @Environment(\.deckIsPaging) private var isPaging
+
+    var body: some View {
+        DeckKey(
+            button.title,
+            icon: icon,
+            background: button.hasBackgroundColor ? KeyColor(rgb: button.backgroundColor) : nil,
+            isFolder: button.hasFolder,
+            status: status
+        ) {
+            guard !isPaging else { return }
+            if button.hasFolder {
+                session.openFolder(button.id)
+            } else {
+                session.press(button.id)
+            }
+        }
+        .disabled(session.state != .connected)
+    }
+
+    private var icon: DeckKey.Icon {
+        session.images[button.imageID].map { .image(Image(decorative: $0, scale: 1)) } ?? .none
+    }
+
+    private var status: DeckKey.Status {
+        switch session.statuses[button.id] {
+        case nil: .idle
+        case .running: .running
+        case .succeeded: .succeeded
+        case .failed(let message): .failed(message)
+        }
+    }
+}
+
+struct BackKey: View {
+    let session: DeckSession
+    @Environment(\.deckIsPaging) private var isPaging
+
+    var body: some View {
+        DeckKey(String(localized: "Back"), icon: .symbol("arrow.backward")) {
+            if !isPaging { session.closeFolder() }
+        }
+        .disabled(session.state != .connected)
+    }
+}
+
+struct StatusLine: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: DeckSpacing.sm) {
+            ProgressView()
+                .controlSize(.small)
+            Text(text)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct DeckFailure: View {
+    let failure: DeckSession.Failure
+    let name: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Group {
+            if failure == .tokenInvalid {
+                ContentUnavailableView {
+                    Label("Not Paired", systemImage: "link")
+                } description: {
+                    Text("This device was removed from \(name). Scan a new code to connect again.")
+                } actions: {
+                    Button("Pair Again") { model.sheet = .add }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("Update Needed", systemImage: "arrow.down.circle")
+                } description: {
+                    Text("This version can't connect to \(name). Update OpenStreamDeck on both devices.")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DeckColor.deck)
+    }
+}
+
+struct PageControl: UIViewRepresentable {
+    let count: Int
+    @Binding var current: Int
+
+    func makeUIView(context: Context) -> UIPageControl {
+        let control = UIPageControl()
+        control.currentPageIndicatorTintColor = .label
+        control.pageIndicatorTintColor = .tertiaryLabel
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ control: UIPageControl, context: Context) {
+        context.coordinator.current = $current
+        control.numberOfPages = count
+        control.currentPage = current
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(current: $current) }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var current: Binding<Int>
+
+        init(current: Binding<Int>) {
+            self.current = current
+        }
+
+        @objc func changed(_ sender: UIPageControl) {
+            withAnimation { current.wrappedValue = sender.currentPage }
+        }
+    }
+}
+
+struct DeckMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Picker("Computer", selection: Binding(
+                get: { model.currentID ?? "" },
+                set: { model.select($0) }
+            )) {
+                ForEach(model.computers) { computer in
+                    Text(computer.name).tag(computer.id)
+                }
+            }
+            .pickerStyle(.inline)
+
+            Button("Add Computer", systemImage: "plus") { model.sheet = .add }
+            Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+        } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 17))
+                .foregroundStyle(Color(white: 0.4))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Menu")
+    }
+}
