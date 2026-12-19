@@ -311,11 +311,11 @@ struct DeckMenu: View {
             Button("Add Computer", systemImage: "plus") { model.sheet = .add }
             Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
         } label: {
-            Image(systemName: "gearshape.fill")
-                .font(.system(size: 17))
-                .foregroundStyle(Color(white: 0.4))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
+            Image(systemName: "gearshape")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
         }
         .accessibilityLabel("Menu")
     }
