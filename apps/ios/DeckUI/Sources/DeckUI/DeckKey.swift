@@ -1,0 +1,256 @@
+import SwiftUI
+
+public struct DeckKey: View {
+    public enum Icon {
+        case symbol(String)
+        case image(Image)
+        case none
+    }
+
+    public enum Status: Equatable, Sendable {
+        case idle
+        case running
+        case succeeded
+        case failed(String?)
+    }
+
+    private let title: String
+    private let icon: Icon
+    private let background: KeyColor?
+    private let isFolder: Bool
+    private let status: Status
+    private let action: () -> Void
+
+    public init(
+        _ title: String,
+        icon: Icon = .none,
+        background: KeyColor? = nil,
+        isFolder: Bool = false,
+        status: Status = .idle,
+        action: @escaping () -> Void = {}
+    ) {
+        self.title = title
+        self.icon = icon
+        self.background = background
+        self.isFolder = isFolder
+        self.status = status
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            GeometryReader { proxy in
+                KeyFace(
+                    title: title,
+                    icon: icon,
+                    background: background,
+                    isFolder: isFolder,
+                    status: status,
+                    side: min(proxy.size.width, proxy.size.height)
+                )
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .aspectRatio(1, contentMode: .fit)
+        }
+        .buttonStyle(KeyPressStyle())
+        .sensoryFeedback(trigger: status) { _, newValue in
+            switch newValue {
+            case .succeeded: .success
+            case .failed: .error
+            case .idle, .running: nil
+            }
+        }
+        .accessibilityShowsLargeContentViewer { largeContent }
+        .accessibilityLabel(name)
+        .accessibilityValue(status.accessibilityText)
+        .accessibilityHint(isFolder ? Text("Opens folder", bundle: .module) : Text(verbatim: ""))
+    }
+}
+
+public struct DeckEmptyKey: View {
+    public init() {}
+
+    public var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            RoundedRectangle(cornerRadius: KeyFace.corner(side), style: .continuous)
+                .fill(DeckColor.emptyKey)
+                .frame(width: side, height: side)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityHidden(true)
+    }
+}
+
+extension DeckKey {
+    private var name: String { title.isEmpty ? String(localized: "Button", bundle: .module) : title }
+
+    @ViewBuilder private var largeContent: some View {
+        switch icon {
+        case .symbol(let symbol): Label(name, systemImage: symbol)
+        case .image(let image): Label { Text(name) } icon: { image.resizable().scaledToFit() }
+        case .none: Text(name)
+        }
+    }
+}
+
+extension DeckKey.Status {
+    var accessibilityText: String {
+        switch self {
+        case .idle: ""
+        case .running: String(localized: "Running", bundle: .module)
+        case .succeeded: String(localized: "Done", bundle: .module)
+        case .failed(let message?): String(localized: "Failed, \(message)", bundle: .module)
+        case .failed(nil): String(localized: "Failed", bundle: .module)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var deckKeyIsPressed: Bool = false
+}
+
+struct KeyPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.deckKeyIsPressed, configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.06) : .spring(response: 0.3, dampingFraction: 0.55), value: configuration.isPressed)
+            .sensoryFeedback(.impact(weight: .medium), trigger: configuration.isPressed) { _, isPressed in
+                isPressed
+            }
+    }
+}
+
+struct KeyFace: View {
+    let title: String
+    let icon: DeckKey.Icon
+    let background: KeyColor?
+    let isFolder: Bool
+    let status: DeckKey.Status
+    let side: CGFloat
+
+    @Environment(\.deckKeyIsPressed) private var isPressed
+    @Environment(\.isEnabled) private var isEnabled
+
+    static func corner(_ side: CGFloat) -> CGFloat { (side * 0.12).rounded() }
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.corner(side), style: .continuous) }
+    private var pad: CGFloat { (side * 0.08).rounded() }
+    private var titleSize: CGFloat { min(max(side * 0.1, Self.minimumText), 14) }
+    static let minimumText: CGFloat = 11
+    private var bigTitleSize: CGFloat { max(min(side * 0.17, 26), Self.minimumText) }
+
+    private var isFailed: Bool {
+        if case .failed = status { true } else { false }
+    }
+    private var isTextOnly: Bool {
+        if case .none = icon { true } else { false }
+    }
+    private var caption: String? {
+        if case .failed(let message) = status { return message ?? String(localized: "Failed", bundle: .module) }
+        return title.isEmpty ? nil : title
+    }
+    private var iconBox: CGFloat { caption == nil ? side : side * 0.76 }
+    private var glyphSize: CGFloat { min(side * (caption == nil ? 0.5 : 0.4), 76) }
+
+    private var glass: Glass {
+        if isFailed || background != nil { return .regular.tint(fill).interactive() }
+        return .regular.interactive()
+    }
+
+    private var fill: Color {
+        if isFailed { return KeyColor.failure.color }
+        return background?.color ?? DeckColor.key
+    }
+    private var onFill: Color {
+        !isFailed && background?.prefersDarkGlyph == true ? .black : .white
+    }
+
+    var body: some View {
+        ZStack {
+            center
+                .frame(width: side, height: iconBox)
+                .frame(maxHeight: .infinity, alignment: .top)
+            bottom
+            if isFolder {
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: titleSize * 0.9, weight: .bold))
+                    .foregroundStyle(onFill.opacity(0.85))
+                    .padding(pad)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+        }
+        .frame(width: side, height: side)
+        .glassEffect(glass, in: shape)
+        .overlay(shape.fill(Color.black.opacity(isPressed ? 0.18 : 0)))
+        .contentShape(shape)
+        .opacity(isEnabled ? 1 : 0.35)
+        .animation(.easeInOut(duration: 0.2), value: status)
+    }
+
+    @ViewBuilder private var center: some View {
+        switch status {
+        case .idle:
+            artwork.transition(.opacity)
+        case .running:
+            ProgressView()
+                .tint(onFill)
+                .controlSize(side >= 80 ? .large : .regular)
+                .transition(.opacity)
+        case .succeeded:
+            Image(systemName: "checkmark")
+                .font(.system(size: glyphSize, weight: .bold))
+                .foregroundStyle(background == nil ? DeckColor.success : onFill)
+                .transition(.opacity)
+        case .failed:
+            Image(systemName: "xmark")
+                .font(.system(size: glyphSize, weight: .bold))
+                .foregroundStyle(.white)
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var artwork: some View {
+        switch icon {
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(onFill)
+        case .image(let image):
+            image
+                .resizable()
+                .scaledToFit()
+                .frame(width: glyphSize * 1.6, height: glyphSize * 1.6)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var bottom: some View {
+        if let caption {
+            if isTextOnly, status == .idle {
+                Text(caption)
+                    .font(.system(size: bigTitleSize, weight: .bold))
+                    .foregroundStyle(onFill)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .minimumScaleFactor(Self.minimumText / bigTitleSize)
+                    .padding(pad)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(caption)
+                    .font(.system(size: titleSize, weight: .semibold))
+                    .foregroundStyle(onFill)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(Self.minimumText / titleSize)
+                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                    .padding(.horizontal, (pad * 0.75).rounded())
+                    .padding(.bottom, pad)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+    }
+}

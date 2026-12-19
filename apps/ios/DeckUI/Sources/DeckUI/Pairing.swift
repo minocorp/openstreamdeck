@@ -1,0 +1,71 @@
+import SwiftUI
+
+public struct ComputerRow: View {
+    public enum Status: Sendable {
+        case connected
+        case connecting
+        case notConnected
+
+        public var text: String {
+            switch self {
+            case .connected: String(localized: "Connected", bundle: .module)
+            case .connecting: String(localized: "Connecting", bundle: .module)
+            case .notConnected: String(localized: "Not Connected", bundle: .module)
+            }
+        }
+    }
+
+    private let name: String
+    private let status: Status
+
+    public init(name: String, status: Status) {
+        self.name = name
+        self.status = status
+    }
+
+    public var body: some View {
+        HStack(spacing: DeckSpacing.sm) {
+            Text(name)
+            Spacer(minLength: DeckSpacing.sm)
+            if status == .connecting {
+                ProgressView()
+            }
+            Text(status.text)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+public struct ScannerFrame: Shape {
+    public var cornerLength: CGFloat
+    public var cornerRadius: CGFloat
+
+    public init(cornerLength: CGFloat = 36, cornerRadius: CGFloat = 20) {
+        self.cornerLength = cornerLength
+        self.cornerRadius = cornerRadius
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        let l = cornerLength
+        let r = cornerRadius
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + l))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + r, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + l, y: rect.minY))
+        path.move(to: CGPoint(x: rect.maxX - l, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r), control: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + l))
+        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - l))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - r, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - l, y: rect.maxY))
+        path.move(to: CGPoint(x: rect.minX + l, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - r), control: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - l))
+        return path
+    }
+}
