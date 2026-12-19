@@ -200,7 +200,7 @@ mod tests {
     }
 
     fn button(icon: Icon, background: Option<u32>) -> Button {
-        Button { id: "b".into(), title: String::new(), icon: Some(icon), background_color: background.map(Color), action: None, folder: None }
+        Button { id: "b".into(), slot: 0, title: String::new(), icon: Some(icon), background_color: background.map(Color), action: None, folder: None }
     }
 
     fn decode(image: &Image) -> RgbaImage {

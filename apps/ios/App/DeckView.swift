@@ -162,24 +162,36 @@ struct DeckPager: View {
     }
 
     private func grid(_ buttons: [DeckButton]) -> some View {
-        let shown = Array(buttons.prefix(DeckView.capacity - (hasBackKey ? 1 : 0)))
-        let used = shown.count + (hasBackKey ? 1 : 0)
+        let cells = cells(for: buttons)
         return DeckGrid(capacity: DeckView.capacity) {
-            if hasBackKey, let session {
-                BackKey(session: session)
-            }
-            ForEach(shown, id: \.id) { button in
-                if let session {
-                    KeyCell(button: button, session: session)
+            ForEach(0..<DeckView.capacity, id: \.self) { index in
+                if index == 0, hasBackKey {
+                    if let session {
+                        BackKey(session: session)
+                    }
+                } else if let button = cells[index] {
+                    if let session {
+                        KeyCell(button: button, session: session)
+                    }
+                } else {
+                    DeckEmptyKey()
                 }
-            }
-            ForEach(used..<DeckView.capacity, id: \.self) { _ in
-                DeckEmptyKey()
             }
         }
         .padding(.horizontal, DeckSpacing.md)
         .padding(.top, DeckSpacing.md)
         .padding(.bottom, usesRail ? DeckSpacing.md : 0)
+    }
+
+    private func cells(for buttons: [DeckButton]) -> [DeckButton?] {
+        var cells = [DeckButton?](repeating: nil, count: DeckView.capacity)
+        for button in buttons {
+            let slot = Int(button.slot)
+            if slot >= (hasBackKey ? 1 : 0), slot < DeckView.capacity {
+                cells[slot] = button
+            }
+        }
+        return cells
     }
 
     private func pageDrag(width: CGFloat) -> some Gesture {
