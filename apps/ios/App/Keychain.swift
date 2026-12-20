@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum Keychain {
-    private static let service = "org.openstreamdeck.token"
+    private static let service = "ai.minocorp.openstreamdeck.token"
 
     static func token(for id: String) -> String? {
         var query = item(id)

@@ -1,6 +1,6 @@
 name: OpenStreamDeck
 options:
-  bundleIdPrefix: org.openstreamdeck
+  bundleIdPrefix: ai.minocorp.openstreamdeck
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
@@ -33,7 +33,7 @@ targets:
         - OpenStreamDeckUITests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.openstreamdeck.app
+        PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.openstreamdeck.app
         PRODUCT_NAME: OpenStreamDeck
         INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: YES
@@ -53,7 +53,7 @@ targets:
       - target: OpenStreamDeck
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.openstreamdeck.app.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.openstreamdeck.app.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: OpenStreamDeck
   DeckUICatalog:
@@ -66,7 +66,7 @@ targets:
     scheme: {}
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.openstreamdeck.deckui-catalog
+        PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.openstreamdeck.deckui-catalog
         PRODUCT_NAME: DeckUICatalog
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: DeckUI Catalog
