@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100.1", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt", targets = "aarch64-apple-darwin,x86_64-apple-darwin" }
 node = "26.15.1"
 pnpm = "12.29.0"
 protoc = "37.0"
@@ -7,6 +7,7 @@ buf = "1.76.0"
 "spm:apple/swift-protobuf" = "1.44.0"
 xcodegen = "2.49.1"
 actionlint = "1.7.12"
+"github:sparkle-project/Sparkle" = { version = "2.11.0", asset_pattern = "Sparkle-*.tar.xz", bin_path = "bin" }
 
 [tasks."protocol:lint"]
 description = "Check deck.proto against the Protobuf style rules"
@@ -42,18 +43,16 @@ depends = ["desktop:editor"]
 run = "cargo run --example dev --"
 
 [tasks."desktop:bundle"]
-description = "Build target/OpenStreamDeck.app"
+description = "Build target/OpenStreamDeck.app for Apple silicon and Intel; SIGN_IDENTITY signs it for distribution"
 dir = "apps/desktop"
 depends = ["desktop:editor"]
-run = [
-  "cargo build --release",
-  "rm -rf target/OpenStreamDeck.app",
-  "mkdir -p target/OpenStreamDeck.app/Contents/MacOS target/OpenStreamDeck.app/Contents/Resources",
-  "cp macos/Info.plist target/OpenStreamDeck.app/Contents/",
-  "cp target/release/openstreamdeck target/OpenStreamDeck.app/Contents/MacOS/",
-  "xcrun actool ../../assets/AppIcon.icon --compile target/OpenStreamDeck.app/Contents/Resources --platform macosx --target-device mac --minimum-deployment-target 13.0 --app-icon AppIcon --output-partial-info-plist target/AppIcon.plist --errors --warnings > /dev/null",
-  "codesign --force --sign - target/OpenStreamDeck.app",
-]
+run = "scripts/bundle.sh"
+
+[tasks."desktop:dmg"]
+description = "Pack the app into target/OpenStreamDeck-<version>.dmg"
+dir = "apps/desktop"
+depends = ["desktop:bundle"]
+run = "scripts/dmg.sh"
 
 [tasks."ios:generate"]
 description = "Generate the Swift protocol code and the Xcode project"
