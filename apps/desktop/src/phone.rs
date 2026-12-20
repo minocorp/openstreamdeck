@@ -1,4 +1,11 @@
-use std::{collections::HashSet, net::TcpListener, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    future::{Ready, ready},
+    io,
+    net::TcpListener,
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -10,10 +17,15 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::{
+    accept::Accept,
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
+};
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
+use socket2::SockRef;
 use tokio::{
+    net::TcpStream,
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
 };
@@ -27,6 +39,10 @@ pub const SUBPROTOCOL: &str = "deck.v1";
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MESSAGE: usize = 64 * 1024;
+/// Largest TCP segment sent to phones. A phone on Tailscale gets 1280-byte packets at most, and some of
+/// those paths drop even full-size ones. iOS offers a post-quantum key share, which makes the first TLS
+/// reply about 1.9 KB; at full size, its first packet never arrives and the phone gives up.
+const MAX_SEGMENT: u32 = 1160;
 
 pub async fn serve(core: Arc<Core>, listener: TcpListener) -> std::io::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -34,7 +50,25 @@ pub async fn serve(core: Arc<Core>, listener: TcpListener) -> std::io::Result<()
         RustlsConfig::from_der(vec![core.identity.certificate.clone()], core.identity.private_key.clone()).await?;
     listener.set_nonblocking(true)?;
     let app = Router::new().route("/", get(upgrade)).with_state(core);
-    axum_server::from_tcp_rustls(listener, tls)?.serve(app.into_make_service()).await
+    let acceptor = RustlsAcceptor::new(tls).acceptor(SmallSegments);
+    axum_server::from_tcp(listener)?.acceptor(acceptor).serve(app.into_make_service()).await
+}
+
+#[derive(Clone, Copy)]
+struct SmallSegments;
+
+impl<S> Accept<TcpStream, S> for SmallSegments {
+    type Stream = TcpStream;
+    type Service = S;
+    type Future = Ready<io::Result<(TcpStream, S)>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        // The system refuses a size above the one it already chose, so a smaller path keeps its own.
+        if let Err(error) = SockRef::from(&stream).set_tcp_mss(MAX_SEGMENT) {
+            tracing::debug!("kept the default segment size: {error}");
+        }
+        ready(Ok((stream, service)))
+    }
 }
 
 async fn upgrade(State(core): State<Arc<Core>>, upgrade: WebSocketUpgrade) -> Response {
@@ -142,4 +176,18 @@ fn show_profile(shown: &Shown, sent: &mut HashSet<String>) -> proto::ShowProfile
 
 fn encode(body: Body) -> Message {
     Message::Binary(proto::DesktopMessage { body: Some(body) }.encode_to_vec().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn accepted_connections_send_small_segments() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (accepted, _client) = tokio::join!(listener.accept(), TcpStream::connect(address));
+        let (stream, ()) = SmallSegments.accept(accepted.unwrap().0, ()).await.unwrap();
+        assert!(SockRef::from(&stream).tcp_mss().unwrap() <= MAX_SEGMENT);
+    }
 }
