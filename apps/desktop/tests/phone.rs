@@ -52,7 +52,12 @@ impl ServerCertVerifier for Pinned {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, certificate, signature, &self.provider.signature_verification_algorithms)
+        rustls::crypto::verify_tls12_signature(
+            message,
+            certificate,
+            signature,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
@@ -61,7 +66,12 @@ impl ServerCertVerifier for Pinned {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, certificate, signature, &self.provider.signature_verification_algorithms)
+        rustls::crypto::verify_tls13_signature(
+            message,
+            certificate,
+            signature,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -86,7 +96,11 @@ impl Desktop {
         Desktop { core, recorder, port, _directory: directory }
     }
 
-    async fn connect_with(&self, fingerprint: &str, subprotocol: Option<&str>) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
+    async fn connect_with(
+        &self,
+        fingerprint: &str,
+        subprotocol: Option<&str>,
+    ) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
         let provider = Arc::new(aws_lc_rs::default_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
@@ -98,7 +112,9 @@ impl Desktop {
         if let Some(subprotocol) = subprotocol {
             request.headers_mut().insert("sec-websocket-protocol", HeaderValue::from_str(subprotocol).unwrap());
         }
-        connect_async_tls_with_config(request, None, false, Some(Connector::Rustls(Arc::new(tls)))).await.map(|(socket, _)| socket)
+        connect_async_tls_with_config(request, None, false, Some(Connector::Rustls(Arc::new(tls))))
+            .await
+            .map(|(socket, _)| socket)
     }
 
     async fn connect(&self) -> Socket {
@@ -116,7 +132,11 @@ async fn send(socket: &mut Socket, body: phone_message::Body) {
 }
 
 async fn hello(socket: &mut Socket, credential: Credential) {
-    send(socket, phone_message::Body::Hello(proto::Hello { device_name: "Test iPhone".into(), credential: Some(credential) })).await;
+    send(
+        socket,
+        phone_message::Body::Hello(proto::Hello { device_name: "Test iPhone".into(), credential: Some(credential) }),
+    )
+    .await;
 }
 
 async fn receive(socket: &mut Socket) -> Option<Body> {
@@ -162,7 +182,10 @@ async fn pairs_shows_the_profile_and_runs_presses() {
     let profile = show.profile.unwrap();
     assert_eq!(profile.id, "p_default");
     let buttons = &profile.pages[0].buttons;
-    assert_eq!(buttons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["b_capture", "b_rocket", "b_exit", "b_media"]);
+    assert_eq!(
+        buttons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
+        ["b_capture", "b_rocket", "b_exit", "b_media"]
+    );
     assert_eq!(buttons[0].background_color, Some(0x1E6EF4));
     assert_eq!(buttons[2].image_id, "");
     assert_eq!(buttons[3].folder.as_ref().unwrap().pages[0].buttons[0].id, "b_play");
@@ -171,7 +194,10 @@ async fn pairs_shows_the_profile_and_runs_presses() {
         assert!(show.images[id].starts_with(b"\x89PNG"));
     }
 
-    assert_eq!(press(&mut socket, 1, "b_capture").await, proto::PressResult { press_id: 1, ok: true, error_message: String::new() });
+    assert_eq!(
+        press(&mut socket, 1, "b_capture").await,
+        proto::PressResult { press_id: 1, ok: true, error_message: String::new() }
+    );
     assert!(press(&mut socket, 2, "b_play").await.ok);
     assert_eq!(desktop.recorder.take(), ["hotkey cmd+shift+4", "media PlayPause"]);
 
@@ -223,7 +249,10 @@ async fn reconnects_with_tokens_and_rejects_bad_credentials() {
 
     let mut reused = desktop.connect().await;
     hello(&mut reused, Credential::PairingCode(code)).await;
-    assert_eq!(receive(&mut reused).await, Some(Body::Rejected(proto::Rejected { reason: Reason::PairingCodeInvalid.into() })));
+    assert_eq!(
+        receive(&mut reused).await,
+        Some(Body::Rejected(proto::Rejected { reason: Reason::PairingCodeInvalid.into() }))
+    );
     assert_eq!(receive(&mut reused).await, None);
 
     let mut returning = desktop.connect().await;
@@ -234,7 +263,10 @@ async fn reconnects_with_tokens_and_rejects_bad_credentials() {
 
     let mut stranger = desktop.connect().await;
     hello(&mut stranger, Credential::Token("0".repeat(64))).await;
-    assert_eq!(receive(&mut stranger).await, Some(Body::Rejected(proto::Rejected { reason: Reason::TokenInvalid.into() })));
+    assert_eq!(
+        receive(&mut stranger).await,
+        Some(Body::Rejected(proto::Rejected { reason: Reason::TokenInvalid.into() }))
+    );
 }
 
 #[tokio::test]
@@ -255,7 +287,10 @@ async fn revoking_a_device_disconnects_it() {
 
     let mut again = desktop.connect().await;
     hello(&mut again, Credential::Token(token)).await;
-    assert_eq!(receive(&mut again).await, Some(Body::Rejected(proto::Rejected { reason: Reason::TokenInvalid.into() })));
+    assert_eq!(
+        receive(&mut again).await,
+        Some(Body::Rejected(proto::Rejected { reason: Reason::TokenInvalid.into() }))
+    );
 }
 
 #[tokio::test]

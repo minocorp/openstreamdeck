@@ -31,9 +31,10 @@ pub enum Source {
 impl Source {
     pub fn of(button: &Button, root: &Path) -> Option<Source> {
         match button.icon.as_ref()? {
-            Icon::Builtin { name } => {
-                Some(Source::Builtin { name: name.clone(), color: contrast::glyph_color(button.background_color.map(|color| color.0)) })
-            }
+            Icon::Builtin { name } => Some(Source::Builtin {
+                name: name.clone(),
+                color: contrast::glyph_color(button.background_color.map(|color| color.0)),
+            }),
             Icon::Emoji { value } => Some(Source::Emoji(value.clone())),
             Icon::AppIcon => match &button.action {
                 Some(Action::Open { target }) if !is_url(target) => Some(Source::AppIcon(expand_home(target))),
@@ -108,7 +109,8 @@ fn render(source: &Source, os: &dyn Os) -> Option<RgbaImage> {
 }
 
 fn builtin(name: &str, color: u32) -> Option<RgbaImage> {
-    let tree = usvg::Tree::from_str(&icons::svg(name, color)?, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let tree =
+        usvg::Tree::from_str(&icons::svg(name, color)?, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE)?;
     let scale = GLYPH as f32 / 256.0;
     let offset = (SIZE - GLYPH) as f32 / 2.0;
@@ -200,7 +202,15 @@ mod tests {
     }
 
     fn button(icon: Icon, background: Option<u32>) -> Button {
-        Button { id: "b".into(), slot: 0, title: String::new(), icon: Some(icon), background_color: background.map(Color), action: None, folder: None }
+        Button {
+            id: "b".into(),
+            slot: 0,
+            title: String::new(),
+            icon: Some(icon),
+            background_color: background.map(Color),
+            action: None,
+            folder: None,
+        }
     }
 
     fn decode(image: &Image) -> RgbaImage {
@@ -210,7 +220,9 @@ mod tests {
     #[test]
     fn builtin_icons_sit_in_the_glyph_box_in_the_glyph_color() {
         let renderer = Renderer::new(Arc::new(Canvas));
-        let white = renderer.image(&Source::of(&button(Icon::Builtin { name: "play".into() }, None), Path::new("/")).unwrap()).unwrap();
+        let white = renderer
+            .image(&Source::of(&button(Icon::Builtin { name: "play".into() }, None), Path::new("/")).unwrap())
+            .unwrap();
         let pixels = decode(&white);
         assert_eq!(pixels.dimensions(), (SIZE, SIZE));
         assert_eq!(pixels.get_pixel(5, 5)[3], 0);
@@ -220,7 +232,9 @@ mod tests {
         assert!(*opaque_rows.first().unwrap() >= (SIZE - GLYPH) / 2);
         assert!(*opaque_rows.last().unwrap() < (SIZE + GLYPH) / 2);
 
-        let yellow = renderer.image(&Source::of(&button(Icon::Builtin { name: "play".into() }, Some(0xFFCC00)), Path::new("/")).unwrap()).unwrap();
+        let yellow = renderer
+            .image(&Source::of(&button(Icon::Builtin { name: "play".into() }, Some(0xFFCC00)), Path::new("/")).unwrap())
+            .unwrap();
         assert_eq!(*decode(&yellow).get_pixel(SIZE / 2, SIZE / 2), image::Rgba([0, 0, 0, 255]));
         assert_ne!(white.id, yellow.id);
     }

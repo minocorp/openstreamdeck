@@ -223,7 +223,8 @@ impl Core {
     }
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
-        let connected: HashSet<String> = self.sessions.borrow().iter().map(|session| session.device_id.clone()).collect();
+        let connected: HashSet<String> =
+            self.sessions.borrow().iter().map(|session| session.device_id.clone()).collect();
         self.devices
             .lock()
             .unwrap()
@@ -256,7 +257,11 @@ impl Core {
     }
 
     pub fn open_session(self: &Arc<Self>, device_id: String) -> SessionGuard {
-        let session = Session { id: self.next_session.fetch_add(1, Ordering::Relaxed), device_id, closed: CancellationToken::new() };
+        let session = Session {
+            id: self.next_session.fetch_add(1, Ordering::Relaxed),
+            device_id,
+            closed: CancellationToken::new(),
+        };
         self.sessions.send_modify(|sessions| sessions.push(session.clone()));
         SessionGuard { core: self.clone(), session }
     }
@@ -271,7 +276,11 @@ impl Core {
         let profile = state.config.profile_for_app(state.front_app.as_deref());
         let mut images = HashMap::new();
         let shown = Shown {
-            profile: proto::Profile { id: profile.id.clone(), name: profile.name.clone(), pages: self.pages(&profile.pages, &mut images) },
+            profile: proto::Profile {
+                id: profile.id.clone(),
+                name: profile.name.clone(),
+                pages: self.pages(&profile.pages, &mut images),
+            },
             images,
         };
         self.shown.send_if_modified(|current| {
@@ -286,7 +295,9 @@ impl Core {
     fn pages(&self, pages: &[config::Page], images: &mut HashMap<String, Bytes>) -> Vec<proto::Page> {
         pages
             .iter()
-            .map(|page| proto::Page { buttons: page.buttons.iter().map(|button| self.button(button, images)).collect() })
+            .map(|page| proto::Page {
+                buttons: page.buttons.iter().map(|button| self.button(button, images)).collect(),
+            })
             .collect()
     }
 

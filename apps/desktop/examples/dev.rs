@@ -11,7 +11,8 @@ use openstreamdeck::{
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
-    let root = std::env::args_os().nth(1).map(PathBuf::from).context("usage: cargo run --example dev -- <data folder>")?;
+    let root =
+        std::env::args_os().nth(1).map(PathBuf::from).context("usage: cargo run --example dev -- <data folder>")?;
     let core = Core::open(Paths { root }, Lang::system(), os())?;
     let services = server::start(core.clone(), None).await?;
     let port = *services.phone.as_ref().map_err(|error| anyhow!("phone server: {error}"))?;

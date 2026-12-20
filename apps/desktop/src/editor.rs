@@ -1,8 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    net::Ipv4Addr,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -23,8 +19,7 @@ use ts_rs::TS;
 use crate::{
     app::{self, ConfigError, Core, DeviceInfo},
     config::Config,
-    icons,
-    images,
+    icons, images,
     os::{InstalledApp, Pick, RunningApp},
 };
 
@@ -113,7 +108,13 @@ pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> 
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
     let key = hex::encode(rand::random::<[u8; 32]>());
-    let editor = Editor { core, key_hash: Sha256::digest(&key).into(), host: format!("127.0.0.1:{port}").into(), phone_port, picker };
+    let editor = Editor {
+        core,
+        key_hash: Sha256::digest(&key).into(),
+        host: format!("127.0.0.1:{port}").into(),
+        phone_port,
+        picker,
+    };
     let app = router(editor);
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(Running { port, key })
@@ -173,7 +174,14 @@ async fn asset(uri: Uri) -> Response {
     match Assets::get(path) {
         Some(file) => {
             let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-            ([(header::CONTENT_TYPE, file.metadata.mimetype().to_owned()), (header::CACHE_CONTROL, cache.to_owned())], file.data).into_response()
+            (
+                [
+                    (header::CONTENT_TYPE, file.metadata.mimetype().to_owned()),
+                    (header::CACHE_CONTROL, cache.to_owned()),
+                ],
+                file.data,
+            )
+                .into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -203,7 +211,11 @@ async fn builtin_icons() -> Response {
 
 async fn image(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
     match editor.core.png(&id) {
-        Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], png).into_response(),
+        Some(png) => (
+            [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")],
+            png,
+        )
+            .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -232,7 +244,12 @@ async fn start_pairing(State(editor): State<Editor>) -> Response {
     let pairing = editor.core.start_pairing(editor.phone_port);
     match QrCode::new(&pairing.url) {
         Ok(code) => {
-            let svg = code.render::<svg::Color>().min_dimensions(256, 256).dark_color(svg::Color("#000000")).light_color(svg::Color("#ffffff")).build();
+            let svg = code
+                .render::<svg::Color>()
+                .min_dimensions(256, 256)
+                .dark_color(svg::Color("#000000"))
+                .light_color(svg::Color("#ffffff"))
+                .build();
             Json(PairingQr { url: pairing.url, expires_at: pairing.expires_at, svg }).into_response()
         }
         Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
@@ -274,7 +291,8 @@ async fn app_icon(State(editor): State<Editor>, Query(query): Query<IconQuery>) 
     })
     .await;
     match png {
-        Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png).into_response(),
+        Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png)
+            .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

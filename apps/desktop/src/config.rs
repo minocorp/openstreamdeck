@@ -223,9 +223,9 @@ impl Config {
     pub fn profile_for_app(&self, bundle_id: Option<&str>) -> &Profile {
         bundle_id
             .and_then(|bundle| {
-                self.profiles
-                    .iter()
-                    .find(|profile| profile.auto_switch.as_ref().is_some_and(|switch| switch.apps.iter().any(|app| app == bundle)))
+                self.profiles.iter().find(|profile| {
+                    profile.auto_switch.as_ref().is_some_and(|switch| switch.apps.iter().any(|app| app == bundle))
+                })
             })
             .or_else(|| self.profile(&self.default_profile_id))
             .unwrap_or(&self.profiles[0])
@@ -288,7 +288,12 @@ fn claim<'a>(ids: &mut HashSet<&'a str>, id: &'a str) -> Result<(), Invalid> {
     Ok(())
 }
 
-fn validate_pages<'a>(pages: &'a [Page], owner: &str, first_slot: u8, ids: &mut HashSet<&'a str>) -> Result<(), Invalid> {
+fn validate_pages<'a>(
+    pages: &'a [Page],
+    owner: &str,
+    first_slot: u8,
+    ids: &mut HashSet<&'a str>,
+) -> Result<(), Invalid> {
     if pages.is_empty() {
         return Err(Invalid::NoPages(owner.to_owned()));
     }
