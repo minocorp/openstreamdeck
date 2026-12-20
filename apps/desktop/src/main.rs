@@ -1,5 +1,7 @@
 #[cfg(target_os = "macos")]
 mod tray;
+#[cfg(target_os = "macos")]
+mod updater;
 
 #[cfg(target_os = "macos")]
 fn main() -> anyhow::Result<()> {

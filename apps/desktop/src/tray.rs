@@ -28,6 +28,8 @@ use tray_icon::{
     },
 };
 
+use crate::updater::Updater;
+
 const PERMISSION_CHECK: Duration = Duration::from_secs(2);
 const ICON_PIXELS: u32 = 25;
 const ICON_SCALE: f64 = 2.0;
@@ -37,6 +39,7 @@ enum UserEvent {
     Menu(MenuEvent),
     Pick(Pick, oneshot::Sender<Option<String>>),
     Sessions,
+    Update(Option<String>),
 }
 
 struct Items {
@@ -47,6 +50,7 @@ struct Items {
     permission: MenuItem,
     permission_separator: PredefinedMenuItem,
     login: CheckMenuItem,
+    update: Option<MenuItem>,
     quit: MenuItem,
     permission_shown: bool,
     icon: Option<TrayIcon>,
@@ -55,7 +59,7 @@ struct Items {
 impl Items {
     const PERMISSION_POSITION: usize = 5;
 
-    fn new(lang: Lang) -> anyhow::Result<Items> {
+    fn new(lang: Lang, updates: bool) -> anyhow::Result<Items> {
         let items = Items {
             menu: Menu::new(),
             status: MenuItem::new("", false, None),
@@ -64,19 +68,16 @@ impl Items {
             permission: MenuItem::new(lang.allow_key_input(), true, None),
             permission_separator: PredefinedMenuItem::separator(),
             login: CheckMenuItem::new(lang.open_at_login(), true, Native::opens_at_login(), None),
+            update: updates.then(|| MenuItem::new(lang.check_for_updates(), true, None)),
             quit: MenuItem::new(lang.quit(), true, Some(Accelerator::new(Modifiers::META, Code::KeyQ))),
             permission_shown: false,
             icon: None,
         };
-        let entries: [&dyn IsMenuItem; 7] = [
-            &items.status,
-            &PredefinedMenuItem::separator(),
-            &items.open_editor,
-            &items.connect,
-            &PredefinedMenuItem::separator(),
-            &items.login,
-            &items.quit,
-        ];
+        let separator = PredefinedMenuItem::separator();
+        let mut entries: Vec<&dyn IsMenuItem> =
+            vec![&items.status, &separator, &items.open_editor, &items.connect, &separator, &items.login];
+        entries.extend(items.update.as_ref().map(|update| update as &dyn IsMenuItem));
+        entries.push(&items.quit);
         items.menu.append_items(&entries)?;
         Ok(items)
     }
@@ -130,6 +131,13 @@ pub fn run() -> anyhow::Result<()> {
         })
     };
 
+    let updater = MainThreadMarker::new().and_then(|mtm| {
+        let proxy = proxy.clone();
+        Updater::start(mtm, move |version| {
+            let _ = proxy.send_event(UserEvent::Update(version));
+        })
+    });
+
     let services = runtime.block_on(server::start(core.clone(), Some(picker)))?;
     runtime.spawn({
         let mut sessions = core.sessions();
@@ -147,7 +155,7 @@ pub fn run() -> anyhow::Result<()> {
         move |app| core.set_front_app(app)
     });
 
-    let mut items = Items::new(lang)?;
+    let mut items = Items::new(lang, updater.is_some())?;
     event_loop.run(move |event, _, control_flow| {
         let _keep = (&runtime, &front_app_observer, &lock);
         *control_flow = ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK);
@@ -165,6 +173,14 @@ pub fn run() -> anyhow::Result<()> {
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => items.show_permission(!core.os.can_post_events()),
             Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
+            Event::UserEvent(UserEvent::Update(version)) => {
+                if let Some(update) = &items.update {
+                    update.set_text(match version {
+                        Some(version) => lang.install_update(&version),
+                        None => lang.check_for_updates().to_string(),
+                    });
+                }
+            }
             Event::UserEvent(UserEvent::Pick(kind, reply)) => {
                 let _ = reply.send(MainThreadMarker::new().and_then(|mtm| Native::pick(mtm, kind)));
             }
@@ -181,6 +197,10 @@ pub fn run() -> anyhow::Result<()> {
                         tracing::warn!("login item change failed: {error}");
                     }
                     items.login.set_checked(Native::opens_at_login());
+                } else if let Some(updater) = &updater
+                    && items.update.as_ref().is_some_and(|update| update.id() == id)
+                {
+                    updater.check_for_updates();
                 } else if id == items.quit.id() {
                     services.stop();
                     items.icon = None;
