@@ -156,6 +156,9 @@ pub fn run() -> anyhow::Result<()> {
     });
 
     let mut items = Items::new(lang, updater.is_some())?;
+    // A key input permission granted while the app runs takes effect only after a relaunch, so the app restarts
+    // itself once when it notices one.
+    let mut restart_when_trusted = !Native::trusted();
     event_loop.run(move |event, _, control_flow| {
         let _keep = (&runtime, &front_app_observer, &lock);
         *control_flow = ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK);
@@ -171,7 +174,21 @@ pub fn run() -> anyhow::Result<()> {
                     .inspect_err(|error| tracing::error!("menu bar icon failed: {error}"))
                     .ok();
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => items.show_permission(!core.os.can_post_events()),
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                let allowed = core.os.can_post_events();
+                if !allowed && restart_when_trusted && Native::trusted() {
+                    restart_when_trusted = false;
+                    match Native::relaunch_after_exit() {
+                        Ok(()) => {
+                            tracing::info!("restarting so key input is allowed");
+                            quit(&services, &mut items, control_flow);
+                            return;
+                        }
+                        Err(error) => tracing::warn!("could not restart to allow key input: {error}"),
+                    }
+                }
+                items.show_permission(!allowed);
+            }
             Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
             Event::UserEvent(UserEvent::Update(version)) => {
                 if let Some(update) = &items.update {
@@ -202,14 +219,18 @@ pub fn run() -> anyhow::Result<()> {
                 {
                     updater.check_for_updates();
                 } else if id == items.quit.id() {
-                    services.stop();
-                    items.icon = None;
-                    *control_flow = ControlFlow::Exit;
+                    quit(&services, &mut items, control_flow);
                 }
             }
             _ => {}
         }
     })
+}
+
+fn quit(services: &Services, items: &mut Items, control_flow: &mut ControlFlow) {
+    services.stop();
+    items.icon = None;
+    *control_flow = ControlFlow::Exit;
 }
 
 fn status(core: &Core, services: &Services) -> String {

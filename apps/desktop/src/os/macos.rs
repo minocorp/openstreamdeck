@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     ptr::NonNull,
@@ -17,6 +17,7 @@ use objc2_app_kit::{
     NSOpenPanel, NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification,
 };
+use objc2_application_services::AXIsProcessTrusted;
 use objc2_core_foundation::{
     CFMutableAttributedString, CFRange, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize,
 };
@@ -48,6 +49,26 @@ impl Native {
         if !CGRequestPostEventAccess() {
             Self::open_url(ACCESSIBILITY_SETTINGS);
         }
+    }
+
+    /// Whether System Settings lets this app control the Mac right now. `CGPreflightPostEventAccess` keeps the
+    /// answer it gave at launch, so only this notices a permission granted while the app runs.
+    pub fn trusted() -> bool {
+        unsafe { AXIsProcessTrusted() }
+    }
+
+    /// Opens this app again after the current process exits. Fails outside an app bundle, such as a development build.
+    pub fn relaunch_after_exit() -> io::Result<()> {
+        let bundle = autoreleasepool(|_| NSBundle::mainBundle().bundlePath().to_string());
+        if !bundle.ends_with(".app") {
+            return Err(io::Error::other(format!("{bundle} is not an app bundle")));
+        }
+        Command::new("/bin/sh")
+            .args(["-c", r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$1""#])
+            .arg(std::process::id().to_string())
+            .arg(bundle)
+            .spawn()
+            .map(drop)
     }
 
     pub fn open_url(url: &str) {
