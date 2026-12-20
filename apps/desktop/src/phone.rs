@@ -13,8 +13,7 @@ use axum::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
     routing::get,
 };
 use axum_server::{
@@ -73,8 +72,10 @@ impl<S> Accept<TcpStream, S> for SmallSegments {
 
 async fn upgrade(State(core): State<Arc<Core>>, upgrade: WebSocketUpgrade) -> Response {
     let upgrade = upgrade.protocols([SUBPROTOCOL]);
+    // A phone of another version gets a WebSocket that picks no protocol, which is how it learns to ask for an
+    // update; a refused upgrade would look to it like a network failure.
     if upgrade.selected_protocol().is_none() {
-        return StatusCode::BAD_REQUEST.into_response();
+        return upgrade.on_upgrade(|_| async {});
     }
     upgrade.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| connection(core, socket))
 }

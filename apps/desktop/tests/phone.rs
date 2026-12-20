@@ -19,7 +19,12 @@ use sha2::{Digest, Sha256};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
-    tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
+    tungstenite::{
+        Error, Message,
+        client::IntoClientRequest,
+        error::{ProtocolError, SubProtocolError},
+        http::HeaderValue,
+    },
 };
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -297,8 +302,14 @@ async fn revoking_a_device_disconnects_it() {
 async fn refuses_wrong_certificates_and_protocols() {
     let desktop = Desktop::start().await;
     assert!(desktop.connect_with(&"0".repeat(64), Some(phone::SUBPROTOCOL)).await.is_err());
-    assert!(desktop.connect_with(&desktop.core.identity.fingerprint(), None).await.is_err());
-    assert!(desktop.connect_with(&desktop.core.identity.fingerprint(), Some("deck.v2")).await.is_err());
+    // The upgrade itself succeeds and picks no protocol, so the phone can tell the versions apart from a network failure.
+    let other_version = desktop.connect_with(&desktop.core.identity.fingerprint(), Some("deck.v2")).await;
+    assert!(matches!(
+        other_version,
+        Err(Error::Protocol(ProtocolError::SecWebSocketSubProtocolError(SubProtocolError::NoSubProtocol)))
+    ));
+    let mut no_version = desktop.connect_with(&desktop.core.identity.fingerprint(), None).await.unwrap();
+    assert_eq!(receive(&mut no_version).await, None);
 }
 
 #[tokio::test]
