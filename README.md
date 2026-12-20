@@ -29,7 +29,7 @@ The first command installs the tools. `desktop:bundle` builds `apps/desktop/targ
 2. Once it is merged, tag `main` with that version and push the tag:
 
    ```sh
-   git tag v0.2.0 && git push origin v0.2.0
+   git tag -a v0.2.0 -m "OpenStreamDeck 0.2.0" && git push origin v0.2.0
    ```
 
 The `Release` workflow then builds the app, signs it with the Developer ID certificate, notarizes the disk image, adds it to the Sparkle appcast, and publishes the GitHub release with both. Installed apps find the update at `releases/latest/download/appcast.xml`. Running the workflow by hand from `main` is a dry run that keeps the signed disk image and appcast as a workflow artifact.
