@@ -15,7 +15,7 @@ Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no thi
 
 ## Network
 
-- The phone talks only to the Macs you pair it with, over your local network, through an encrypted connection that is pinned to that Mac's certificate. It finds them with Bonjour.
+- The phone talks only to the Macs you pair it with, over your local network, through an encrypted connection that is pinned to that Mac's certificate. It reaches each Mac by its Bonjour name or by the addresses in the pairing code.
 - The Mac app checks GitHub for updates. That request includes your IP address and app version, as any web request does, and GitHub's privacy policy applies to it. The app does not send any information about your Mac with it.
 
 ## Permissions
