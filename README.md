@@ -4,6 +4,8 @@ Turn an iPhone or iPad into a deck of buttons for your Mac.
 
 Download the Mac app from the [latest release](https://github.com/minocorp/openstreamdeck/releases/latest). It updates itself.
 
+OpenStreamDeck collects no data. See the [privacy policy](PRIVACY.md).
+
 - `apps/desktop`: the Mac menu bar app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.
 - `apps/desktop/editor`: the editor the desktop app opens in your browser, written in React.
 - `apps/ios`: the iPhone and iPad app, written in SwiftUI.
