@@ -3,3 +3,4 @@ DerivedData/
 .build/
 .swiftpm/
 DeckKit/Sources/DeckKit/Generated/
+build/

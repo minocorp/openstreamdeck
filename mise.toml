@@ -81,6 +81,12 @@ run = [
   "xcodebuild -project OpenStreamDeck.xcodeproj -scheme DeckUICatalog -destination 'generic/platform=iOS Simulator' build",
 ]
 
+[tasks."ios:archive"]
+description = "Archive the iOS app for the App Store; needs the Apple Distribution certificate and the App Store profile"
+dir = "apps/ios"
+depends = ["ios:generate"]
+run = "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -configuration Release -destination 'generic/platform=iOS' -archivePath build/OpenStreamDeck.xcarchive archive CURRENT_PROJECT_VERSION=${BUILD_NUMBER:-1}"
+
 [tasks."ios:e2e"]
 description = "Drive the app against a desktop whose editor link is in OPENSTREAMDECK_EDITOR"
 dir = "apps/ios"
