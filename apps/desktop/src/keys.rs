@@ -83,11 +83,7 @@ impl FromStr for Key {
         {
             return Ok(Key::F(number));
         }
-        NAMED
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, key)| *key)
-            .ok_or_else(|| Error::Key(name.to_owned()))
+        NAMED.iter().find(|(n, _)| *n == name).map(|(_, key)| *key).ok_or_else(|| Error::Key(name.to_owned()))
     }
 }
 

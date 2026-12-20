@@ -201,12 +201,14 @@ fn status(core: &Core, services: &Services) -> String {
 }
 
 fn icon() -> Icon {
-    let tree = usvg::Tree::from_str(ICON_SVG, &usvg::Options::default(), &usvg::Resolvers::default()).expect("menu bar icon SVG is valid");
+    let tree = usvg::Tree::from_str(ICON_SVG, &usvg::Options::default(), &usvg::Resolvers::default())
+        .expect("menu bar icon SVG is valid");
     let mut pixmap = tiny_skia::Pixmap::new(ICON_PIXELS, ICON_PIXELS).expect("icon size is not zero");
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     let rgba = pixmap.pixels().iter().flat_map(|pixel| {
         let color = pixel.demultiply();
         [color.red(), color.green(), color.blue(), color.alpha()]
     });
-    Icon::from_rgba_with_scale(rgba.collect(), ICON_PIXELS, ICON_PIXELS, ICON_SCALE).expect("icon buffer matches its size")
+    Icon::from_rgba_with_scale(rgba.collect(), ICON_PIXELS, ICON_PIXELS, ICON_SCALE)
+        .expect("icon buffer matches its size")
 }

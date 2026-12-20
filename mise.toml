@@ -1,16 +1,22 @@
 [tools]
-rust = "1.100.1"
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 node = "26.15.1"
 pnpm = "12.29.0"
 protoc = "37.0"
 buf = "1.76.0"
 "spm:apple/swift-protobuf" = "1.44.0"
 xcodegen = "2.49.1"
+actionlint = "1.7.12"
 
 [tasks."protocol:lint"]
 description = "Check deck.proto against the Protobuf style rules"
 dir = "protocol"
 run = "buf lint"
+
+[tasks."protocol:breaking"]
+description = "Check deck.proto for wire-incompatible changes against main, so older phones and desktops keep working"
+dir = "protocol"
+run = "buf breaking --against 'https://github.com/minocorp/openstreamdeck.git#branch=main,subdir=protocol'"
 
 [tasks."desktop:types"]
 description = "Generate the editor's TypeScript types from the Rust config types"
@@ -27,7 +33,7 @@ run = ["pnpm install --frozen-lockfile", "pnpm build"]
 description = "Lint and test the desktop app and the editor"
 dir = "apps/desktop"
 depends = ["desktop:editor"]
-run = ["cargo clippy --all-targets -- -D warnings", "cargo test", "pnpm --dir editor test"]
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test", "pnpm --dir editor test"]
 
 [tasks."desktop:dev"]
 description = "Serve phones and the editor from a data folder: mise run desktop:dev <folder>"
@@ -67,8 +73,21 @@ run = [
   "cd DeckUI && xcodebuild -scheme DeckUI -destination 'platform=iOS Simulator,name=iPhone 17' test",
 ]
 
+[tasks."ios:build"]
+description = "Build the iOS app and the DeckUI catalog for the simulator"
+dir = "apps/ios"
+depends = ["ios:generate"]
+run = [
+  "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build",
+  "xcodebuild -project OpenStreamDeck.xcodeproj -scheme DeckUICatalog -destination 'generic/platform=iOS Simulator' build",
+]
+
 [tasks."ios:e2e"]
 description = "Drive the app against a desktop whose editor link is in OPENSTREAMDECK_EDITOR"
 dir = "apps/ios"
 depends = ["ios:generate"]
 run = "TEST_RUNNER_OPENSTREAMDECK_EDITOR=$OPENSTREAMDECK_EDITOR xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'platform=iOS Simulator,name=iPhone 17' test"
+
+[tasks."workflows:lint"]
+description = "Check the GitHub Actions workflows"
+run = "actionlint"

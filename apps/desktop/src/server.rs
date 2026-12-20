@@ -42,7 +42,9 @@ pub async fn start(core: Arc<Core>, picker: Option<Picker>) -> std::io::Result<S
         Ok(port)
     });
     let discovery = match &phone {
-        Ok(port) => discovery::advertise(&core.identity.id, *port).inspect_err(|error| tracing::warn!("Bonjour is unavailable: {error}")).ok(),
+        Ok(port) => discovery::advertise(&core.identity.id, *port)
+            .inspect_err(|error| tracing::warn!("Bonjour is unavailable: {error}"))
+            .ok(),
         Err(_) => None,
     };
     let editor = editor::start(core, *phone.as_ref().unwrap_or(&0), picker).await?;

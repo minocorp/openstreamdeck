@@ -30,7 +30,8 @@ const MAX_MESSAGE: usize = 64 * 1024;
 
 pub async fn serve(core: Arc<Core>, listener: TcpListener) -> std::io::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let tls = RustlsConfig::from_der(vec![core.identity.certificate.clone()], core.identity.private_key.clone()).await?;
+    let tls =
+        RustlsConfig::from_der(vec![core.identity.certificate.clone()], core.identity.private_key.clone()).await?;
     listener.set_nonblocking(true)?;
     let app = Router::new().route("/", get(upgrade)).with_state(core);
     axum_server::from_tcp_rustls(listener, tls)?.serve(app.into_make_service()).await
@@ -130,7 +131,12 @@ async fn session(core: Arc<Core>, socket: WebSocket, device_id: String) {
 }
 
 fn show_profile(shown: &Shown, sent: &mut HashSet<String>) -> proto::ShowProfile {
-    let images = shown.images.iter().filter(|(id, _)| sent.insert((*id).clone())).map(|(id, png)| (id.clone(), png.clone())).collect();
+    let images = shown
+        .images
+        .iter()
+        .filter(|(id, _)| sent.insert((*id).clone()))
+        .map(|(id, png)| (id.clone(), png.clone()))
+        .collect();
     proto::ShowProfile { profile: Some(shown.profile.clone()), images }
 }
 

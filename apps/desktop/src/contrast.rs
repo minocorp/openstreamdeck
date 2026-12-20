@@ -6,11 +6,7 @@ pub const BLACK: u32 = 0x000000;
 pub fn relative_luminance(rgb: u32) -> f64 {
     let channel = |shift: u32| {
         let value = f64::from((rgb >> shift) & 0xFF) / 255.0;
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
+        if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
     };
     0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
 }
@@ -24,11 +20,7 @@ pub fn glyph_color(background: Option<u32>) -> u32 {
     match background {
         Some(rgb) => {
             let white = ratio(rgb, WHITE);
-            if white < MINIMUM_TEXT_RATIO && ratio(rgb, BLACK) > white {
-                BLACK
-            } else {
-                WHITE
-            }
+            if white < MINIMUM_TEXT_RATIO && ratio(rgb, BLACK) > white { BLACK } else { WHITE }
         }
         None => WHITE,
     }
@@ -45,7 +37,10 @@ mod tests {
 
     #[test]
     fn palette_keeps_white_glyphs() {
-        for rgb in [0xE9152D, 0xC55300, 0x008932, 0x008575, 0x008198, 0x007EAE, 0x1E6EF4, 0x564ADE, 0xB02FC2, 0xE7124D, 0x956D51, 0x6C6C70] {
+        for rgb in [
+            0xE9152D, 0xC55300, 0x008932, 0x008575, 0x008198, 0x007EAE, 0x1E6EF4, 0x564ADE, 0xB02FC2, 0xE7124D,
+            0x956D51, 0x6C6C70,
+        ] {
             assert_eq!(glyph_color(Some(rgb)), WHITE, "{rgb:06X}");
             assert!(ratio(rgb, WHITE) >= MINIMUM_TEXT_RATIO, "{rgb:06X}");
         }

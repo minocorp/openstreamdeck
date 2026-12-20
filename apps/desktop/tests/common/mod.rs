@@ -71,7 +71,11 @@ impl Os for Recorder {
         vec![RunningApp { bundle_id: "com.figma.Desktop".into(), name: "Figma".into() }]
     }
     fn installed_apps(&self) -> Vec<InstalledApp> {
-        vec![InstalledApp { name: "Figma".into(), path: "/Applications/Figma.app".into(), bundle_id: "com.figma.Desktop".into() }]
+        vec![InstalledApp {
+            name: "Figma".into(),
+            path: "/Applications/Figma.app".into(),
+            bundle_id: "com.figma.Desktop".into(),
+        }]
     }
 }
 

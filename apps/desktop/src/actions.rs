@@ -21,10 +21,13 @@ pub async fn run(os: &dyn Os, lang: Lang, button: &Button) -> Result<(), String>
         Some(Action::Text { text }) => os.text(text).map_err(failure),
         Some(Action::Media { key }) => os.media(*key).map_err(failure),
         Some(Action::Open { target }) => {
-            let target = if is_url(target) { target.clone() } else { expand_home(target).to_string_lossy().into_owned() };
+            let target =
+                if is_url(target) { target.clone() } else { expand_home(target).to_string_lossy().into_owned() };
             execute(os.open(&target).ok_or_else(|| failure(Failure::Unsupported))?, lang).await
         }
-        Some(Action::MacosShortcut { name }) => execute(os.shortcut(name).ok_or_else(|| failure(Failure::Unsupported))?, lang).await,
+        Some(Action::MacosShortcut { name }) => {
+            execute(os.shortcut(name).ok_or_else(|| failure(Failure::Unsupported))?, lang).await
+        }
         Some(Action::Shell { command, working_directory }) => {
             let mut shell = os.shell(command);
             let directory = working_directory.as_deref().map(expand_home).or_else(dirs::home_dir);

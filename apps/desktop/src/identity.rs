@@ -23,7 +23,11 @@ impl Identity {
         match fs::read(path) {
             Ok(bytes) => {
                 let stored: Stored = serde_json::from_slice(&bytes)?;
-                Ok(Identity { id: stored.id, certificate: hex::decode(stored.certificate)?, private_key: hex::decode(stored.private_key)? })
+                Ok(Identity {
+                    id: stored.id,
+                    certificate: hex::decode(stored.certificate)?,
+                    private_key: hex::decode(stored.private_key)?,
+                })
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let identity = Identity::generate()?;

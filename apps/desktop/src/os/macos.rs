@@ -13,17 +13,22 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSModalResponseOK, NSOpenPanel,
-    NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSModalResponseOK,
+    NSOpenPanel, NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
+    NSWorkspaceDidActivateApplicationNotification,
 };
-use objc2_core_foundation::{CFMutableAttributedString, CFRange, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{
+    CFMutableAttributedString, CFRange, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize,
+};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextGetData, CGColorSpace, CGContext, CGEvent, CGEventFlags, CGEventSource,
-    CGEventSourceStateID, CGEventTapLocation, CGImageAlphaInfo, CGImageByteOrderInfo, CGInterpolationQuality, CGPreflightPostEventAccess,
-    CGRequestPostEventAccess, kCGColorSpaceSRGB,
+    CGEventSourceStateID, CGEventTapLocation, CGImageAlphaInfo, CGImageByteOrderInfo, CGInterpolationQuality,
+    CGPreflightPostEventAccess, CGRequestPostEventAccess, kCGColorSpaceSRGB,
 };
 use objc2_core_text::{CTFont, CTLine, kCTFontAttributeName};
-use objc2_foundation::{NSBundle, NSFileManager, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{
+    NSBundle, NSFileManager, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_system_configuration::SCDynamicStore;
 
@@ -57,7 +62,9 @@ impl Native {
         autoreleasepool(|_| NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|app| bundle_id(&app)))
     }
 
-    pub fn observe_front_app(on_change: impl Fn(Option<String>) + 'static) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    pub fn observe_front_app(
+        on_change: impl Fn(Option<String>) + 'static,
+    ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
         let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
             let notification = unsafe { notification.as_ref() };
             let app = notification
@@ -82,7 +89,8 @@ impl Native {
 
     pub fn set_opens_at_login(enabled: bool) -> Result<(), String> {
         let service = unsafe { SMAppService::mainAppService() };
-        let result = unsafe { if enabled { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
+        let result =
+            unsafe { if enabled { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
         result.map_err(|error| error.localizedDescription().to_string())
     }
 
@@ -105,7 +113,8 @@ impl Native {
 
 impl Os for Native {
     fn computer_name(&self) -> String {
-        unsafe { SCDynamicStore::computer_name(None, std::ptr::null_mut()) }.map_or_else(|| "Mac".into(), |name| name.to_string())
+        unsafe { SCDynamicStore::computer_name(None, std::ptr::null_mut()) }
+            .map_or_else(|| "Mac".into(), |name| name.to_string())
     }
 
     fn can_post_events(&self) -> bool {
@@ -223,7 +232,14 @@ impl Os for Native {
             .output()
             .ok()
             .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect())
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -258,7 +274,11 @@ impl Os for Native {
             let image = unsafe { icon.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
             let bitmap = Bitmap::new(size)?;
             CGContext::set_interpolation_quality(Some(&bitmap.context), CGInterpolationQuality::High);
-            CGContext::draw_image(Some(&bitmap.context), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(side, side)), Some(&image));
+            CGContext::draw_image(
+                Some(&bitmap.context),
+                CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(side, side)),
+                Some(&image),
+            );
             bitmap.into_image()
         })
     }
@@ -269,7 +289,9 @@ impl Os for Native {
                 .runningApplications()
                 .iter()
                 .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
-                .filter_map(|app| Some(RunningApp { bundle_id: bundle_id(&app)?, name: app.localizedName()?.to_string() }))
+                .filter_map(|app| {
+                    Some(RunningApp { bundle_id: bundle_id(&app)?, name: app.localizedName()?.to_string() })
+                })
                 .collect();
             apps.sort_by_key(|app| app.name.to_lowercase());
             apps.dedup_by(|a, b| a.bundle_id == b.bundle_id);
@@ -278,13 +300,19 @@ impl Os for Native {
     }
 
     fn installed_apps(&self) -> Vec<InstalledApp> {
-        let mut folders: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]
-            .into_iter()
-            .map(PathBuf::from)
-            .chain(dirs::home_dir().map(|home| home.join("Applications")))
-            .collect();
+        let mut folders: Vec<PathBuf> =
+            ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]
+                .into_iter()
+                .map(PathBuf::from)
+                .chain(dirs::home_dir().map(|home| home.join("Applications")))
+                .collect();
         if let Ok(entries) = fs::read_dir("/Applications") {
-            folders.extend(entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir() && !is_app(path) && path != Path::new("/Applications/Utilities")));
+            folders.extend(
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir() && !is_app(path) && path != Path::new("/Applications/Utilities")),
+            );
         }
         let mut apps: Vec<InstalledApp> = autoreleasepool(|_| {
             let files = NSFileManager::defaultManager();
@@ -297,7 +325,8 @@ impl Os for Native {
                 .filter(|path| is_app(path))
                 .filter_map(|path| {
                     let full = path.to_str()?;
-                    let bundle_id = NSBundle::bundleWithPath(&NSString::from_str(full))?.bundleIdentifier()?.to_string();
+                    let bundle_id =
+                        NSBundle::bundleWithPath(&NSString::from_str(full))?.bundleIdentifier()?.to_string();
                     let name = files.displayNameAtPath(&NSString::from_str(full)).to_string();
                     let name = name.strip_suffix(".app").unwrap_or(&name).to_owned();
                     Some(InstalledApp { name, path: full.to_owned(), bundle_id })
@@ -341,9 +370,8 @@ fn key_code(key: Key) -> (u16, CGEventFlags) {
     }
 }
 
-const F_KEYS: [u16; 19] = [
-    0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50,
-];
+const F_KEYS: [u16; 19] =
+    [0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50];
 
 fn char_code(c: char) -> u16 {
     match c {
@@ -404,7 +432,12 @@ fn emoji_line(text: &str, size: CGFloat) -> Option<CFRetained<CTLine>> {
     let length = text.encode_utf16().count() as isize;
     unsafe {
         CFMutableAttributedString::replace_string(Some(&string), CFRange::new(0, 0), Some(&CFString::from_str(text)));
-        CFMutableAttributedString::set_attribute(Some(&string), CFRange::new(0, length), Some(kCTFontAttributeName), Some(&font));
+        CFMutableAttributedString::set_attribute(
+            Some(&string),
+            CFRange::new(0, length),
+            Some(kCTFontAttributeName),
+            Some(&font),
+        );
         Some(CTLine::with_attributed_string(&string))
     }
 }
@@ -419,7 +452,8 @@ impl Bitmap {
         let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
         let info = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0;
         let side = size as usize;
-        let context = unsafe { CGBitmapContextCreate(std::ptr::null_mut(), side, side, 8, side * 4, Some(&space), info) }?;
+        let context =
+            unsafe { CGBitmapContextCreate(std::ptr::null_mut(), side, side, 8, side * 4, Some(&space), info) }?;
         Some(Bitmap { context, size })
     }
 
@@ -450,7 +484,8 @@ mod tests {
     fn draws_color_emoji() {
         let image = Native.emoji("🚀", 230).unwrap();
         assert_eq!(image.dimensions(), (230, 230));
-        let opaque: Vec<(u32, u32)> = image.enumerate_pixels().filter(|(_, _, p)| p[3] > 128).map(|(x, y, _)| (x, y)).collect();
+        let opaque: Vec<(u32, u32)> =
+            image.enumerate_pixels().filter(|(_, _, p)| p[3] > 128).map(|(x, y, _)| (x, y)).collect();
         assert!(opaque.len() > 230 * 230 / 4);
         let colorful = image.pixels().filter(|p| p[3] > 128 && (p[0] as i32 - p[2] as i32).abs() > 40).count();
         assert!(colorful > 1000);

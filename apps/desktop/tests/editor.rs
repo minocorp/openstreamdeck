@@ -17,7 +17,12 @@ impl Editor {
         let (core, _) = common::core(directory.path());
         let running = editor::start(core, 33250, None).await.unwrap();
         assert!(running.url(Some("devices")).ends_with(&format!("/#key={}&screen=devices", running.key)));
-        Editor { client: Client::new(), base: format!("http://127.0.0.1:{}", running.port), key: running.key, directory }
+        Editor {
+            client: Client::new(),
+            base: format!("http://127.0.0.1:{}", running.port),
+            key: running.key,
+            directory,
+        }
     }
 
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
@@ -36,8 +41,18 @@ async fn requires_the_key_and_the_exact_host() {
     let editor = Editor::start().await;
     let url = format!("{}/api/state", editor.base);
     assert_eq!(editor.client.get(&url).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(editor.client.get(&url).header(KEY_HEADER, "wrong").send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
-    let rebinding = editor.client.get(&url).header(KEY_HEADER, &editor.key).header(header::HOST, "attacker.example").send().await.unwrap();
+    assert_eq!(
+        editor.client.get(&url).header(KEY_HEADER, "wrong").send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let rebinding = editor
+        .client
+        .get(&url)
+        .header(KEY_HEADER, &editor.key)
+        .header(header::HOST, "attacker.example")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(rebinding.status(), StatusCode::MISDIRECTED_REQUEST);
 
     let response = editor.request(reqwest::Method::GET, "/api/state").send().await.unwrap();
@@ -66,7 +81,8 @@ async fn reads_and_writes_the_config_with_previews() {
     assert_eq!(saved.status(), StatusCode::OK);
     let saved: Value = saved.json().await.unwrap();
     assert_ne!(saved["previews"]["b_capture"], json!(image_id));
-    let on_disk: Value = serde_json::from_slice(&std::fs::read(editor.directory.path().join("config.json")).unwrap()).unwrap();
+    let on_disk: Value =
+        serde_json::from_slice(&std::fs::read(editor.directory.path().join("config.json")).unwrap()).unwrap();
     assert_eq!(on_disk["profiles"][0]["pages"][0]["buttons"][0]["background_color"], "#FFCC00");
 
     config["profiles"][1]["pages"][0]["buttons"][0]["id"] = json!("b_capture");
@@ -80,13 +96,26 @@ async fn serves_icons_apps_shortcuts_and_pairing() {
     let editor = Editor::start().await;
     let icons = editor.json(reqwest::Method::GET, "/api/icons").await;
     assert_eq!(icons.as_object().unwrap().len(), 1512);
-    assert_eq!(editor.json(reqwest::Method::GET, "/api/apps").await, json!([{ "bundle_id": "com.figma.Desktop", "name": "Figma" }]));
+    assert_eq!(
+        editor.json(reqwest::Method::GET, "/api/apps").await,
+        json!([{ "bundle_id": "com.figma.Desktop", "name": "Figma" }])
+    );
     assert_eq!(editor.json(reqwest::Method::GET, "/api/shortcuts").await, json!(["Morning"]));
-    assert_eq!(editor.json(reqwest::Method::GET, "/api/apps/installed").await, json!([{ "name": "Figma", "path": "/Applications/Figma.app", "bundle_id": "com.figma.Desktop" }]));
-    let icon = editor.request(reqwest::Method::GET, "/api/app-icon?path=/Applications/Figma.app&size=999").send().await.unwrap();
+    assert_eq!(
+        editor.json(reqwest::Method::GET, "/api/apps/installed").await,
+        json!([{ "name": "Figma", "path": "/Applications/Figma.app", "bundle_id": "com.figma.Desktop" }])
+    );
+    let icon = editor
+        .request(reqwest::Method::GET, "/api/app-icon?path=/Applications/Figma.app&size=999")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(icon.status(), StatusCode::NOT_FOUND);
 
-    assert_eq!(editor.request(reqwest::Method::POST, "/api/press/b_capture").send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        editor.request(reqwest::Method::POST, "/api/press/b_capture").send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let failed = editor.request(reqwest::Method::POST, "/api/press/b_exit").send().await.unwrap();
     assert_eq!(failed.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(failed.json::<Value>().await.unwrap()["error"].is_string());
@@ -97,11 +126,18 @@ async fn serves_icons_apps_shortcuts_and_pairing() {
     assert!(url.contains("&port=33250&fp="));
     assert!(pairing["svg"].as_str().unwrap().contains("<svg"));
     assert!(pairing["expires_at"].as_u64().unwrap() > 0);
-    assert_eq!(editor.request(reqwest::Method::DELETE, "/api/pairing").send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        editor.request(reqwest::Method::DELETE, "/api/pairing").send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
 
     assert_eq!(editor.json(reqwest::Method::GET, "/api/devices").await, json!([]));
-    assert_eq!(editor.request(reqwest::Method::DELETE, "/api/devices/nope").send().await.unwrap().status(), StatusCode::NOT_FOUND);
-    let pick = editor.request(reqwest::Method::POST, "/api/pick").json(&json!({ "kind": "target" })).send().await.unwrap();
+    assert_eq!(
+        editor.request(reqwest::Method::DELETE, "/api/devices/nope").send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let pick =
+        editor.request(reqwest::Method::POST, "/api/pick").json(&json!({ "kind": "target" })).send().await.unwrap();
     assert_eq!(pick.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
