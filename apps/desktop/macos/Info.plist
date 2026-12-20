@@ -13,24 +13,28 @@
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.openstreamdeck.desktop</string>
+	<string>ai.minocorp.openstreamdeck.desktop</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>OpenStreamDeck</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
-	<key>CFBundleVersion</key>
-	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Buttons that run scripts or shortcuts can control other apps.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Phones on your network connect to OpenStreamDeck to control this Mac.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/minocorp/openstreamdeck/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>GmGVxSnRg97NtA/STTYKEN+WZK212HkYDHdpx9q+10g=</string>
 </dict>
 </plist>

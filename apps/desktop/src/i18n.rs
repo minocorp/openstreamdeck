@@ -83,6 +83,17 @@ impl Lang {
         self.pick("Open at Login", "로그인 시 열기")
     }
 
+    pub fn check_for_updates(self) -> &'static str {
+        self.pick("Check for Updates…", "업데이트 확인…")
+    }
+
+    pub fn install_update(self, version: &str) -> String {
+        match self {
+            Lang::En => format!("Update to {version}…"),
+            Lang::Ko => format!("{version} 업데이트 설치…"),
+        }
+    }
+
     pub fn quit(self) -> &'static str {
         self.pick("Quit OpenStreamDeck", "OpenStreamDeck 종료")
     }

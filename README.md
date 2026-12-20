@@ -2,6 +2,8 @@
 
 Turn an iPhone or iPad into a deck of buttons for your Mac.
 
+Download the Mac app from the [latest release](https://github.com/minocorp/openstreamdeck/releases/latest). It updates itself.
+
 - `apps/desktop`: the Mac menu bar app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.
 - `apps/desktop/editor`: the editor the desktop app opens in your browser, written in React.
 - `apps/ios`: the iPhone and iPad app, written in SwiftUI.
@@ -19,7 +21,20 @@ mise run desktop:bundle
 mise run ios:generate
 ```
 
-The first command installs the tools. `desktop:bundle` builds `apps/desktop/target/OpenStreamDeck.app`, and `ios:generate` creates `apps/ios/OpenStreamDeck.xcodeproj`. Run `mise tasks` to see the rest.
+The first command installs the tools. `desktop:bundle` builds `apps/desktop/target/OpenStreamDeck.app` for Apple silicon and Intel Macs, signed ad hoc, and `ios:generate` creates `apps/ios/OpenStreamDeck.xcodeproj`. Run `mise tasks` to see the rest.
+
+## Release the Mac app
+
+1. In a pull request, raise `version` in `apps/desktop/Cargo.toml`.
+2. Once it is merged, tag `main` with that version and push the tag:
+
+   ```sh
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+The `Release` workflow then builds the app, signs it with the Developer ID certificate, notarizes the disk image, adds it to the Sparkle appcast, and publishes the GitHub release with both. Installed apps find the update at `releases/latest/download/appcast.xml`. Running the workflow by hand from `main` is a dry run that keeps the signed disk image and appcast as a workflow artifact.
+
+Its secrets live in the repository's `release` environment, which only `main` and `v*` tags can use: `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (the Developer ID Application certificate as a base64 `.p12`), `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (an App Store Connect key for notarization), and `SPARKLE_PRIVATE_KEY` (the EdDSA key whose public half is `SUPublicEDKey` in `apps/desktop/macos/Info.plist`).
 
 ## Pair a phone
 

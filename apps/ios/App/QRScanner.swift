@@ -75,7 +75,7 @@ private final class PreviewView: UIView {
 private final class Camera: NSObject, AVCaptureMetadataOutputObjectsDelegate {
     let session = AVCaptureSession()
     var onCode: (String) -> Void
-    private let queue = DispatchQueue(label: "org.openstreamdeck.camera")
+    private let queue = DispatchQueue(label: "ai.minocorp.openstreamdeck.camera")
     private var last: String?
 
     init(onCode: @escaping (String) -> Void) {
