@@ -32,7 +32,7 @@ impl Lang {
     }
 
     pub fn needs_permission(self) -> &'static str {
-        self.pick("Allow key input on the Mac", "맥에서 손쉬운 사용 권한이 필요함")
+        self.pick("Allow key input on the Mac", "맥에서 키 입력을 허용해야 함")
     }
 
     pub fn unsupported(self) -> &'static str {
