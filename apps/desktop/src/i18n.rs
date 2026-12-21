@@ -1,3 +1,5 @@
+use crate::os::Platform;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     En,
@@ -31,8 +33,13 @@ impl Lang {
         self.pick("No action set", "동작이 없음")
     }
 
-    pub fn needs_permission(self) -> &'static str {
-        self.pick("Allow key input on the Mac", "맥에서 키 입력을 허용해야 함")
+    pub fn needs_permission(self, platform: Platform) -> &'static str {
+        match platform {
+            Platform::Macos => self.pick("Allow key input on the Mac", "맥에서 키 입력을 허용해야 함"),
+            Platform::Windows => {
+                self.pick("Can’t send input to an administrator window", "관리자 권한 앱에는 입력을 보낼 수 없음")
+            }
+        }
     }
 
     pub fn unsupported(self) -> &'static str {

@@ -3,20 +3,23 @@ import { cn } from "cn";
 import { useEffect, useState } from "react";
 import type { Pending } from "./ActionPicker";
 import { api, describe, imageUrl } from "./api";
-import { AppIcon, appName, fileName } from "./apps";
+import { AppIcon, appName, displayName, fileName, isAppPath, useInstalledApps } from "./apps";
 import { prefersDarkGlyph } from "./contrast";
 import type { Change } from "./document";
 import type { Action } from "./generated/Action";
 import type { Button } from "./generated/Button";
 import type { Icon } from "./generated/Icon";
+import type { InstalledApp } from "./generated/InstalledApp";
 import type { MediaKey } from "./generated/MediaKey";
+import type { Platform } from "./generated/Platform";
+import type { Preview } from "./generated/Preview";
 import { HotkeyField } from "./HotkeyField";
 import { lang, t } from "./i18n";
 import { IconPicker } from "./IconPicker";
 import { Footer, Hint, Inspector, Section, SelectField, TitleField } from "./Inspector";
-import { covers } from "./KeyFace";
 import { countButtons, updateButton } from "./model";
 import { PALETTE } from "./palette";
+import { shortcutBadge } from "./platform";
 import { Button as UIButton, buttonVariants } from "./ui/button";
 import { fieldClass, Input } from "./ui/input";
 import { Kbd } from "./ui/kbd";
@@ -54,7 +57,8 @@ function emptyAction(kind: "open" | "text" | "macos_shortcut" | "shell"): Action
 
 export function KeyInspector(props: {
   button: Button;
-  image: string | undefined;
+  preview: Preview | undefined;
+  platform: Platform;
   fresh: boolean;
   pending: Pending | undefined;
   run: Run | undefined;
@@ -64,7 +68,8 @@ export function KeyInspector(props: {
   onDelete: () => void;
   onError: (message: string) => void;
 }) {
-  const { button, change, fresh, onError } = props;
+  const { button, platform, change, fresh, onError } = props;
+  const installed = useInstalledApps();
   const [actionKind, setActionKind] = useState<ActionKind>(props.pending === "hotkey" ? "hotkey" : button.folder ? "folder" : (button.action?.type ?? "none"));
   const edit = (update: (button: Button) => Button, merge?: string) => change((config) => updateButton(config, button.id, update), merge);
   const setAction = (action: Action | undefined, merge?: string) => edit((current) => ({ ...current, action }), merge);
@@ -90,19 +95,21 @@ export function KeyInspector(props: {
     }
   };
 
-  const pickTarget = async () => {
-    const path = await pick("target");
+  const pickTarget = async (kind: "target" | "folder" = "target") => {
+    const path = await pick(kind);
     if (!path) return;
     const app = appName(path);
+    const label = app || (kind === "folder" ? fileName(path) : "");
     edit((current) => ({
       ...current,
       action: { type: "open", target: path },
-      icon: current.icon ?? (app ? { type: "app_icon" } : undefined),
-      title: current.title || app,
+      icon: current.icon ?? (isAppPath(path) ? { type: "app_icon" } : undefined),
+      title: current.title || label,
     }));
   };
 
   const action = button.action;
+  const actionKinds = ACTION_KINDS.filter((kind) => kind !== "macos_shortcut" || platform === "macos" || actionKind === "macos_shortcut");
   const runnable = action !== undefined && !button.folder;
   const custom = button.background_color !== undefined && !PALETTE.some((swatch) => swatch.hex === button.background_color);
   return (
@@ -123,7 +130,7 @@ export function KeyInspector(props: {
             <UIButton variant="ghost" size="sm" className="-mr-2 text-muted-foreground" disabled={props.run?.status === "running"} onClick={props.onRun}>
               <PlayIcon weight="fill" className="size-3" />
               {t.run}
-              <Kbd>⌘R</Kbd>
+              <Kbd>{shortcutBadge(platform, "run")}</Kbd>
             </UIButton>
           )
         }
@@ -131,12 +138,13 @@ export function KeyInspector(props: {
         <SelectField
           label={t.action}
           value={actionKind}
-          options={ACTION_KINDS.map((kind) => ({ value: kind, label: t.actions[kind] }))}
+          options={actionKinds.map((kind) => ({ value: kind, label: t.actions[kind] }))}
           onChange={chooseAction}
         />
         {actionKind === "hotkey" && (
           <HotkeyField
             value={action?.type === "hotkey" ? action.keys : ""}
+            platform={platform}
             record={fresh && props.pending === "hotkey"}
             onCommit={(keys) => setAction({ type: "hotkey", keys }, "hotkey:" + button.id)}
           />
@@ -144,9 +152,11 @@ export function KeyInspector(props: {
         {actionKind === "open" && action?.type === "open" && (
           <OpenField
             target={action.target}
+            platform={platform}
+            installed={installed}
             autoFocus={fresh && props.pending === "url"}
             onChange={(target) => setAction({ type: "open", target }, "open:" + button.id)}
-            onPick={() => void pickTarget()}
+            onPick={(kind) => void pickTarget(kind)}
           />
         )}
         {actionKind === "text" && action?.type === "text" && (
@@ -205,7 +215,7 @@ export function KeyInspector(props: {
       </Section>
 
       <Section title={t.image}>
-        <ImageField button={button} image={props.image} onIcon={setIcon} onError={onError} />
+        <ImageField button={button} preview={props.preview} onIcon={setIcon} onError={onError} />
         {button.icon?.type === "image" && (
           <SelectField
             label={t.imageLayout}
@@ -220,7 +230,7 @@ export function KeyInspector(props: {
       </Section>
 
       <Section title={t.background}>
-        {props.image && covers(button) ? (
+        {props.preview?.covers ? (
           <Hint>{t.coversBackground}</Hint>
         ) : (
           <>
@@ -260,7 +270,7 @@ export function KeyInspector(props: {
       <Footer>
         <UIButton variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={props.onDelete}>
           {t.deleteKey}
-          <Kbd>⌫</Kbd>
+          <Kbd>{shortcutBadge(platform, "delete")}</Kbd>
         </UIButton>
       </Footer>
     </Inspector>
@@ -284,14 +294,28 @@ function RunResult({ run }: { run: Run }) {
 }
 
 // A picked app or file shows as its icon and name; a URL or a path being typed stays a text field.
-function OpenField({ target, autoFocus, onChange, onPick }: { target: string; autoFocus: boolean; onChange: (target: string) => void; onPick: () => void }) {
+function OpenField({
+  target,
+  platform,
+  installed,
+  autoFocus,
+  onChange,
+  onPick,
+}: {
+  target: string;
+  platform: Platform;
+  installed: InstalledApp[];
+  autoFocus: boolean;
+  onChange: (target: string) => void;
+  onPick: (kind: "target" | "folder") => void;
+}) {
   const [typing, setTyping] = useState(false);
   if (target !== "" && !isUrl(target) && !typing) {
     return (
       <div className="flex gap-1.5">
         <div className={cn(fieldClass, "flex h-7 items-center gap-2 pr-0.5 pl-2")} title={target}>
           <AppIcon path={target} />
-          <span className="min-w-0 flex-1 truncate">{appName(target) || fileName(target)}</span>
+          <span className="min-w-0 flex-1 truncate">{displayName(target, installed)}</span>
           <UIButton
             variant="ghost"
             size="icon-sm"
@@ -305,25 +329,36 @@ function OpenField({ target, autoFocus, onChange, onPick }: { target: string; au
             <XIcon className="size-3" />
           </UIButton>
         </div>
-        <UIButton onClick={onPick}>{t.change}</UIButton>
+        <UIButton onClick={() => onPick("target")}>{t.change}</UIButton>
       </div>
     );
   }
   return (
-    <div className="flex gap-1.5">
-      <Input
-        aria-label={t.actions.open}
-        placeholder={t.openPlaceholder}
-        value={target}
-        spellCheck={false}
-        autoFocus={autoFocus || typing}
-        onChange={(event) => {
-          setTyping(true);
-          onChange(event.target.value);
-        }}
-        onBlur={() => setTyping(false)}
-      />
-      <UIButton onClick={onPick}>{t.choose}</UIButton>
+    <div className="grid gap-1.5">
+      <div className="flex gap-1.5">
+        <Input
+          aria-label={t.actions.open}
+          placeholder={t.openPlaceholder}
+          value={target}
+          spellCheck={false}
+          autoFocus={autoFocus || typing}
+          onChange={(event) => {
+            setTyping(true);
+            onChange(event.target.value);
+          }}
+          onBlur={() => setTyping(false)}
+        />
+        <UIButton onClick={() => onPick("target")}>{t.choose}</UIButton>
+      </div>
+      {platform === "windows" && (
+        <button
+          type="button"
+          className="w-fit rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+          onClick={() => onPick("folder")}
+        >
+          {t.chooseFolder}
+        </button>
+      )}
     </div>
   );
 }
@@ -345,7 +380,7 @@ function imageLabel(icon: Icon | undefined): string {
 }
 
 // The current image and a "Change" button that opens every way to set one.
-function ImageField({ button, image, onIcon, onError }: { button: Button; image: string | undefined; onIcon: (icon: Icon | undefined) => void; onError: (message: string) => void }) {
+function ImageField({ button, preview, onIcon, onError }: { button: Button; preview: Preview | undefined; onIcon: (icon: Icon | undefined) => void; onError: (message: string) => void }) {
   const [open, setOpen] = useState(false);
   const icon = button.icon;
   const target = button.action?.type === "open" ? button.action.target : "";
@@ -369,10 +404,10 @@ function ImageField({ button, image, onIcon, onError }: { button: Button; image:
         className={cn("relative size-10 shrink-0 overflow-hidden rounded-[22%] bg-key", prefersDarkGlyph(button.background_color) ? "text-black" : "text-white")}
         style={button.background_color ? { background: button.background_color } : undefined}
       >
-        {image && (
+        {preview && (
           <img
-            className={covers(button) ? "absolute inset-0 size-full object-cover" : "absolute inset-[14%] size-[72%] object-contain"}
-            src={imageUrl(image)}
+            className={preview.covers ? "absolute inset-0 size-full object-cover" : "absolute inset-[14%] size-[72%] object-contain"}
+            src={imageUrl(preview.id)}
             alt=""
             draggable={false}
           />

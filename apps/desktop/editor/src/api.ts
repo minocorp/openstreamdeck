@@ -10,6 +10,7 @@ import type { Problem } from "./generated/Problem";
 import type { RunningApp } from "./generated/RunningApp";
 import type { Uploaded } from "./generated/Uploaded";
 import { t } from "./i18n";
+import { detectPlatform } from "./platform";
 
 const KEY_STORAGE = "openstreamdeck.key";
 
@@ -53,7 +54,7 @@ async function call<T>(method: string, path: string, body?: BodyInit, type?: str
 export function describe(error: unknown): string {
   if (!(error instanceof ApiError)) return String(error);
   if (error.status === 0) return t.offline;
-  if (error.status === 401) return t.noKey;
+  if (error.status === 401) return detectPlatform() === "windows" ? t.noKeyWin : t.noKey;
   if (error.status === 422) return t.notSaved(error.message);
   if (error.status === 501) return t.pickUnavailable;
   return error.message;

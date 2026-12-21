@@ -16,8 +16,9 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
-import { AppIcon, appName, useInstalledApps } from "./apps";
+import { AppIcon, appName, fileName, isAppPath, useInstalledApps } from "./apps";
 import type { MediaKey } from "./generated/MediaKey";
+import type { Platform } from "./generated/Platform";
 import { t } from "./i18n";
 import type { NewButton } from "./model";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "./ui/command";
@@ -35,22 +36,23 @@ const MEDIA: { key: MediaKey; icon: ReactNode; glyph: string }[] = [
   { key: "mute", icon: <SpeakerSlashIcon />, glyph: "speaker-slash" },
 ];
 
-export function openKey(path: string, name = appName(path)): NewKey {
-  return { key: { title: name, action: { type: "open", target: path }, ...(path.endsWith(".app") ? { icon: { type: "app_icon" } } : {}) } };
+export function openKey(path: string, name = appName(path), useAppIcon = isAppPath(path)): NewKey {
+  return { key: { title: name, action: { type: "open", target: path }, ...(useAppIcon ? { icon: { type: "app_icon" } } : {}) } };
 }
 
-async function openPicked(): Promise<NewKey | null> {
-  const { path } = await api.pick("target");
-  return path ? openKey(path) : null;
+async function openPicked(kind: "target" | "folder"): Promise<NewKey | null> {
+  const { path } = await api.pick(kind);
+  return path ? openKey(path, appName(path) || (kind === "folder" ? fileName(path) : ""), isAppPath(path)) : null;
 }
 
 // What an empty slot offers: choosing fills in the action, and the icon and name where it can.
-export function ActionPicker({ onChoose }: { onChoose: (choice: Choice) => void }) {
+export function ActionPicker({ platform, onChoose }: { platform: Platform; onChoose: (choice: Choice) => void }) {
   const apps = useInstalledApps();
   const [shortcuts, setShortcuts] = useState<string[]>([]);
   useEffect(() => {
+    if (platform !== "macos") return;
     api.shortcuts().then(setShortcuts, () => setShortcuts([]));
-  }, []);
+  }, [platform]);
   const item = (label: string, icon: ReactNode, choice: Choice, value = label) => (
     <CommandItem key={value} value={value} onSelect={() => onChoose(choice)}>
       {icon}
@@ -71,8 +73,9 @@ export function ActionPicker({ onChoose }: { onChoose: (choice: Choice) => void 
           {item(t.blankKey, <SquareIcon />, { key: { title: "" } })}
         </CommandGroup>
         <CommandGroup heading={t.apps}>
-          {apps.map((app) => item(app.name, <AppIcon path={app.path} />, openKey(app.path, app.name), app.name + " " + app.path))}
-          {item(t.otherItem, <FolderOpenIcon />, openPicked)}
+          {apps.map((app) => item(app.name, <AppIcon path={app.path} />, openKey(app.path, app.name, true), app.name + " " + app.path))}
+          {item(t.otherItem, <FolderOpenIcon />, () => openPicked("target"))}
+          {platform === "windows" && item(t.otherFolder, <FolderOpenIcon />, () => openPicked("folder"))}
         </CommandGroup>
         <CommandGroup heading={t.actions.media}>
           {MEDIA.map((media) =>

@@ -2,19 +2,16 @@ import { cn } from "cn";
 import { imageUrl } from "./api";
 import { prefersDarkGlyph } from "./contrast";
 import type { Button } from "./generated/Button";
+import type { Preview } from "./generated/Preview";
 
 // The corner of every key, as KeyFace.corner in DeckUI: the one app icons have, so they fit it exactly.
 export const keyCorner = "rounded-[22.37%]";
 
-// App icons and pictures set to fill cover the whole key; other images sit on it as icons.
-export function covers(button: Button): boolean {
-  return button.icon?.type === "app_icon" || (button.icon?.type === "image" && button.icon.fill === true);
-}
-
 // Mirrors KeyFace in DeckUI so the editor shows the key the phone will draw.
-export function KeyFace({ button, image }: { button: Button; image: string | undefined }) {
+export function KeyFace({ button, preview }: { button: Button; preview: Preview | undefined }) {
+  const image = preview?.id;
   const titled = button.title !== "";
-  const cover = image !== undefined && covers(button);
+  const cover = preview?.covers ?? false;
   return (
     <span className="absolute inset-0 [container-type:size]">
       <span

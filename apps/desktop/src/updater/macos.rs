@@ -14,7 +14,11 @@ pub struct Updater {
 
 impl Updater {
     // Sparkle is loaded, not linked, so builds outside the app bundle run without it.
-    pub fn start(mtm: MainThreadMarker, on_update: impl Fn(Option<String>) + 'static) -> Option<Updater> {
+    pub fn start(
+        on_update: impl Fn(Option<String>) + 'static,
+        _on_quit: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Updater> {
+        let mtm = MainThreadMarker::new()?;
         let main = NSBundle::mainBundle();
         main.objectForInfoDictionaryKey(ns_string!("SUFeedURL"))?;
         main.objectForInfoDictionaryKey(ns_string!("SUPublicEDKey"))?;

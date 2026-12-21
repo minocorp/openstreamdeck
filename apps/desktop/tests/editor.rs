@@ -67,8 +67,9 @@ async fn reads_and_writes_the_config_with_previews() {
     let state = editor.json(reqwest::Method::GET, "/api/state").await;
     assert_eq!(state["desktop_name"], "Test Mac");
     assert_eq!(state["config"]["profiles"][0]["id"], "p_default");
-    let image_id = state["previews"]["b_capture"].as_str().unwrap().to_owned();
-    assert!(state["previews"]["b_play"].is_string());
+    let image_id = state["previews"]["b_capture"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(state["previews"]["b_capture"]["covers"], false);
+    assert!(state["previews"]["b_play"]["id"].is_string());
     assert!(state["previews"].get("b_exit").is_none());
 
     let png = editor.client.get(format!("{}/api/images/{image_id}", editor.base)).send().await.unwrap();
@@ -80,7 +81,7 @@ async fn reads_and_writes_the_config_with_previews() {
     let saved = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
     assert_eq!(saved.status(), StatusCode::OK);
     let saved: Value = saved.json().await.unwrap();
-    assert_ne!(saved["previews"]["b_capture"], json!(image_id));
+    assert_ne!(saved["previews"]["b_capture"]["id"], json!(image_id));
     let on_disk: Value =
         serde_json::from_slice(&std::fs::read(editor.directory.path().join("config.json")).unwrap()).unwrap();
     assert_eq!(on_disk["profiles"][0]["pages"][0]["buttons"][0]["background_color"], "#FFCC00");
@@ -160,7 +161,7 @@ async fn stores_uploaded_pictures_as_png_and_shows_covering_ones_as_jpeg() {
     let mut config = editor.json(reqwest::Method::GET, "/api/state").await["config"].clone();
     config["profiles"][0]["pages"][0]["buttons"][2]["icon"] = json!({ "type": "image", "path": path, "fill": true });
     let saved = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
-    let image_id = saved.json::<Value>().await.unwrap()["previews"]["b_exit"].as_str().unwrap().to_owned();
+    let image_id = saved.json::<Value>().await.unwrap()["previews"]["b_exit"]["id"].as_str().unwrap().to_owned();
     let preview = editor.client.get(format!("{}/api/images/{image_id}", editor.base)).send().await.unwrap();
     assert_eq!(preview.headers()[header::CONTENT_TYPE], "image/jpeg");
 

@@ -262,7 +262,11 @@ impl Config {
         bundle_id
             .and_then(|bundle| {
                 self.profiles.iter().find(|profile| {
-                    profile.auto_switch.as_ref().is_some_and(|switch| switch.apps.iter().any(|app| app == bundle))
+                    profile.auto_switch.as_ref().is_some_and(|switch| {
+                        switch.apps.iter().any(|app| {
+                            if cfg!(target_os = "windows") { app.eq_ignore_ascii_case(bundle) } else { app == bundle }
+                        })
+                    })
                 })
             })
             .or_else(|| self.profile(&self.default_profile_id))
@@ -374,13 +378,27 @@ fn validate_button(button: &Button) -> Result<(), Invalid> {
 }
 
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temporary = path.with_extension("tmp");
+    let suffix = format!("tmp.{}.{:016x}", std::process::id(), rand::random::<u64>());
+    let temporary = path.with_extension(suffix);
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    io::Write::write_all(&mut options.open(&temporary)?, bytes)?;
-    fs::rename(&temporary, path)
+    let write = (|| -> io::Result<()> {
+        let mut file = options.open(&temporary)?;
+        io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn is_url(target: &str) -> bool {
@@ -388,9 +406,15 @@ pub fn is_url(target: &str) -> bool {
 }
 
 pub fn expand_home(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), dirs::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => PathBuf::from(path),
+    let Some(home) = dirs::home_dir() else {
+        return PathBuf::from(path);
+    };
+    if path == "~" {
+        return home;
+    }
+    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(path),
     }
 }
 
@@ -421,7 +445,7 @@ mod tests {
     }"##;
 
     fn sample() -> Config {
-        serde_json::from_str(SAMPLE).unwrap()
+        serde_json::from_str(&SAMPLE.replace("cmd+shift+4", &format!("{}+shift+4", crate::keys::META))).unwrap()
     }
 
     #[test]
@@ -478,7 +502,8 @@ mod tests {
         assert_eq!(config.validate(), Err(Invalid::ActionAndFolder("b_media".into())));
 
         let mut config = sample();
-        config.profiles[0].pages[0].buttons[0].action = Some(Action::Hotkey { keys: "cmd+nope".into() });
+        config.profiles[0].pages[0].buttons[0].action =
+            Some(Action::Hotkey { keys: format!("{}+nope", crate::keys::META) });
         assert!(matches!(config.validate(), Err(Invalid::Hotkey { .. })));
 
         let mut config = sample();

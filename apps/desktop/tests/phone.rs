@@ -206,7 +206,10 @@ async fn pairs_shows_the_profile_and_runs_presses() {
         proto::PressResult { press_id: 1, ok: true, error_message: String::new() }
     );
     assert!(press(&mut socket, 2, "b_play").await.ok);
-    assert_eq!(desktop.recorder.take(), ["hotkey cmd+shift+4", "media PlayPause"]);
+    assert_eq!(
+        desktop.recorder.take(),
+        [format!("hotkey {}+shift+4", openstreamdeck::keys::META), "media PlayPause".into()]
+    );
 
     let failed = press(&mut socket, 3, "b_rocket").await;
     assert_eq!((failed.press_id, failed.ok, failed.error_message.as_str()), (3, false, "deploy failed"));

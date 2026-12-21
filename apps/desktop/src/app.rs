@@ -67,6 +67,13 @@ pub struct Session {
     pub closed: CancellationToken,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Preview {
+    pub id: String,
+    pub covers: bool,
+}
+
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 pub struct DeviceInfo {
@@ -175,11 +182,11 @@ impl Core {
         self.shown.subscribe()
     }
 
-    pub fn previews(&self, config: &Config) -> BTreeMap<String, String> {
+    pub fn previews(&self, config: &Config) -> BTreeMap<String, Preview> {
         let mut previews = BTreeMap::new();
         for_each_button(config, &mut |button| {
             if let Some(image) = Source::of(button, &self.paths.root).and_then(|source| self.renderer.image(&source)) {
-                previews.insert(button.id.clone(), image.id);
+                previews.insert(button.id.clone(), Preview { id: image.id, covers: image.covers });
             }
         });
         previews
@@ -270,7 +277,7 @@ impl Core {
     pub async fn press(&self, button_id: &str) -> Result<(), String> {
         let config = self.config();
         let button = config.button(button_id).ok_or_else(|| self.lang.button_not_found().to_owned())?;
-        actions::run(self.os.as_ref(), self.lang, button).await
+        actions::run(self.os.clone(), self.lang, button).await
     }
 
     fn publish(&self, state: &State) {
@@ -307,10 +314,11 @@ impl Core {
     fn button(&self, button: &config::Button, images: &mut HashMap<String, Bytes>) -> proto::Button {
         let source = Source::of(button, &self.paths.root);
         let image = source.as_ref().and_then(|source| self.renderer.image(source));
+        let image_fills = image.as_ref().is_some_and(|image| image.covers);
         proto::Button {
             id: button.id.clone(),
             title: button.title.clone(),
-            image_fills: image.is_some() && source.is_some_and(|source| source.covers()),
+            image_fills,
             image_id: image
                 .map(|image| {
                     images.insert(image.id.clone(), image.data);
@@ -365,6 +373,10 @@ fn for_each_button<'a>(config: &'a Config, visit: &mut impl FnMut(&'a config::Bu
 }
 
 pub fn local_addresses() -> Vec<Ipv4Addr> {
+    #[cfg(target_os = "windows")]
+    if let Some(addresses) = crate::os::Native::local_addresses() {
+        return addresses;
+    }
     let mut addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()

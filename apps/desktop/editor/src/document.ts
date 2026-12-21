@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describe } from "./api";
 import type { Config } from "./generated/Config";
+import type { Platform } from "./generated/Platform";
+import type { Preview } from "./generated/Preview";
+import { detectPlatform } from "./platform";
 
 const HISTORY_LIMIT = 200;
 const MERGE_WINDOW = 1500;
@@ -10,7 +13,8 @@ export type Step = { before: Config; after: Config } | null;
 
 export function useDocument() {
   const [config, setConfig] = useState<Config | null>(null);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [previews, setPreviews] = useState<Record<string, Preview>>({});
+  const [platform, setPlatform] = useState<Platform>(detectPlatform);
   const [error, setError] = useState<string | null>(null);
   const current = useRef<Config | null>(null);
   const past = useRef<Config[]>([]);
@@ -24,6 +28,7 @@ export function useDocument() {
         current.current = state.config;
         setConfig(state.config);
         setPreviews(state.previews);
+        setPlatform(state.platform);
       },
       (failure: unknown) => setError(describe(failure)),
     );
@@ -92,5 +97,5 @@ export function useDocument() {
   const undo = useCallback(() => step(past, future), [step]);
   const redo = useCallback(() => step(future, past), [step]);
 
-  return { config, previews, error, setError, change, undo, redo };
+  return { config, previews, platform, error, setError, change, undo, redo };
 }
