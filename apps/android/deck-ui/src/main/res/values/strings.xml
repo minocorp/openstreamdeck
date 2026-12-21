@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="deck_ui_button">Button</string>
+    <string name="deck_ui_opens_folder">Opens folder</string>
+    <string name="deck_ui_running">Running</string>
+    <string name="deck_ui_done">Done</string>
+    <string name="deck_ui_failed">Failed</string>
+    <string name="deck_ui_failed_with_message">Failed, %1$s</string>
+    <string name="deck_ui_connected">Connected</string>
+    <string name="deck_ui_connecting">Connecting</string>
+    <string name="deck_ui_not_connected">Not Connected</string>
+</resources>
