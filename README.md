@@ -1,33 +1,34 @@
 # OpenStreamDeck
 
-Turn an iPhone or iPad into a deck of buttons for your Mac.
+Turn an iPhone or iPad into a deck of buttons for your Mac or Windows PC.
 
-Download the Mac app from the [latest release](https://github.com/minocorp/openstreamdeck/releases/latest). It updates itself.
+Download the desktop app from the [latest release](https://github.com/minocorp/openstreamdeck/releases/latest). It updates itself.
 
 OpenStreamDeck collects no data. See the [privacy policy](PRIVACY.md).
 
-- `apps/desktop`: the Mac menu bar app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.
+- `apps/desktop`: the macOS menu bar and Windows system tray app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.
 - `apps/desktop/editor`: the editor the desktop app opens in your browser, written in React.
 - `apps/ios`: the iPhone and iPad app, written in SwiftUI.
 - `protocol`: the Protobuf messages between phone and desktop.
 
-Buttons can press a hotkey, open an app, file or URL, type text, send a media key, run a Shortcut or a shell command, or open a folder of more buttons. Profiles can switch with the app in front.
+Buttons can press a hotkey, open an app, file or URL, type text, send a media key, run a Shortcut (on Mac) or a shell command, or open a folder of more buttons. Profiles can switch with the app in front.
 
 Every page shares one grid of 2 to 8 keys a side, and an iPhone turns to fit its shape. App icons, and photos if you like, cover the whole key. Phones on an older version get the first 5 × 3 keys until they update.
 
 ## Build
 
-You need macOS, Xcode and [mise](https://mise.jdx.dev).
+Install [mise](https://mise.jdx.dev) (plus Xcode on macOS, or MSVC Build Tools and Inno Setup 6 on Windows).
 
 ```sh
 mise install
-mise run desktop:bundle
-mise run ios:generate
+mise run desktop:bundle   # macOS (.app)
+mise run desktop:windows  # Windows (Inno Setup installer)
+mise run ios:generate     # iOS (Xcode project)
 ```
 
-The first command installs the tools. `desktop:bundle` builds `apps/desktop/target/OpenStreamDeck.app` for Apple silicon and Intel Macs, signed ad hoc, and `ios:generate` creates `apps/ios/OpenStreamDeck.xcodeproj`. Run `mise tasks` to see the rest.
+The first command installs the tools. `desktop:bundle` builds `apps/desktop/target/OpenStreamDeck.app` for Apple silicon and Intel Macs, signed ad hoc; `desktop:windows` builds `apps/desktop/target/OpenStreamDeck-<version>-x64-setup.exe`; and `ios:generate` creates `apps/ios/OpenStreamDeck.xcodeproj`. Run `mise tasks` to see the rest.
 
-## Release the Mac app
+## Release the desktop apps
 
 1. In a pull request, raise `version` in `apps/desktop/Cargo.toml`.
 2. Once it is merged, tag `main` with that version and push the tag:
@@ -36,9 +37,9 @@ The first command installs the tools. `desktop:bundle` builds `apps/desktop/targ
    git tag -a v0.2.0 -m "OpenStreamDeck 0.2.0" && git push origin v0.2.0
    ```
 
-The `Release` workflow then builds the app, signs it with the Developer ID certificate, notarizes the disk image, adds it to the Sparkle appcast, and publishes the GitHub release with both. Installed apps find the update at `releases/latest/download/appcast.xml`. Running the workflow by hand from `main` is a dry run that keeps the signed disk image and appcast as a workflow artifact.
+The `Release` workflow then builds and signs the macOS disk image (Developer ID + notarization + Sparkle `appcast.xml`) and the Windows installers (`x64` and `arm64` Inno Setup installers + Ed25519-signed `windows-update.json`), and publishes them together on the GitHub release. Installed apps find updates at `releases/latest/download/appcast.xml` (macOS) and `releases/latest/download/windows-update.json` (Windows). Running the workflow by hand from `main` is a dry run that keeps the installers and update feeds as a workflow artifact.
 
-Its secrets live in the repository's `release` environment, which only `main`, `v*` and `ios-v*` tags can use: `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (the Developer ID Application certificate as a base64 `.p12`), `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (an App Store Connect key with Developer access, for notarization and TestFlight uploads), and `SPARKLE_PRIVATE_KEY` (the EdDSA key whose public half is `SUPublicEDKey` in `apps/desktop/macos/Info.plist`).
+Its secrets live in the repository's `release` environment, which only `main`, `v*` and `ios-v*` tags can use: `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (the Developer ID Application certificate as a base64 `.p12`), `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (an App Store Connect key with Developer access, for notarization and TestFlight uploads), `SPARKLE_PRIVATE_KEY` (the EdDSA private key whose public half is embedded in `apps/desktop/macos/Info.plist` and `apps/desktop/src/updater/windows.rs`), and optionally `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` (a base64 `.pfx` Authenticode code-signing certificate for Windows, or Azure Artifact Signing when configured).
 
 ## Release the iOS app
 
