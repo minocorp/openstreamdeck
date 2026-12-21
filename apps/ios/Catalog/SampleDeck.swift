@@ -47,3 +47,31 @@ enum SampleDeck {
         SampleKey(title: "Dark Mode", symbol: "circle.lefthalf.filled"),
     ]
 }
+
+/// Pictures that stand in for a photo and an app icon, drawn once so the catalog needs no assets.
+@MainActor
+enum SampleArt {
+    static let photo = render(
+        MeshGradient(
+            width: 3,
+            height: 3,
+            points: [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [0.6, 0.4], [1, 0.5], [0, 1], [0.5, 1], [1, 1]],
+            colors: [.indigo, .purple, .pink, .blue, .orange, .pink, .teal, .yellow, .orange]
+        )
+    )
+
+    static let appIcon = render(
+        ZStack {
+            LinearGradient(colors: [.white, Color(white: 0.9)], startPoint: .top, endPoint: .bottom)
+            Image(systemName: "swift")
+                .font(.system(size: 132, weight: .bold))
+                .foregroundStyle(.orange)
+        }
+    )
+
+    private static func render(_ view: some View) -> Image {
+        let renderer = ImageRenderer(content: view.frame(width: 256, height: 256))
+        renderer.scale = 2
+        return renderer.uiImage.map { Image(uiImage: $0) } ?? Image(systemName: "photo")
+    }
+}

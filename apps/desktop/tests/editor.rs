@@ -142,18 +142,27 @@ async fn serves_icons_apps_shortcuts_and_pairing() {
 }
 
 #[tokio::test]
-async fn stores_uploaded_pictures_as_png() {
+async fn stores_uploaded_pictures_as_png_and_shows_covering_ones_as_jpeg() {
     let editor = Editor::start().await;
     let mut jpeg = Vec::new();
-    image::RgbImage::from_pixel(800, 400, image::Rgb([10, 200, 30]))
+    image::RgbImage::from_pixel(1600, 800, image::Rgb([10, 200, 30]))
         .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
         .unwrap();
     let uploaded = editor.request(reqwest::Method::POST, "/api/images").body(jpeg).send().await.unwrap();
     assert_eq!(uploaded.status(), StatusCode::OK);
-    let path = uploaded.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_owned();
+    let uploaded: Value = uploaded.json().await.unwrap();
+    assert_eq!(uploaded["opaque"], true);
+    let path = uploaded["path"].as_str().unwrap().to_owned();
     assert!(path.starts_with("images/") && path.ends_with(".png"));
     let stored = image::open(editor.directory.path().join(&path)).unwrap();
-    assert_eq!((stored.width(), stored.height()), (320, 160));
+    assert_eq!((stored.width(), stored.height()), (1024, 512));
+
+    let mut config = editor.json(reqwest::Method::GET, "/api/state").await["config"].clone();
+    config["profiles"][0]["pages"][0]["buttons"][2]["icon"] = json!({ "type": "image", "path": path, "fill": true });
+    let saved = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
+    let image_id = saved.json::<Value>().await.unwrap()["previews"]["b_exit"].as_str().unwrap().to_owned();
+    let preview = editor.client.get(format!("{}/api/images/{image_id}", editor.base)).send().await.unwrap();
+    assert_eq!(preview.headers()[header::CONTENT_TYPE], "image/jpeg");
 
     let garbage = editor.request(reqwest::Method::POST, "/api/images").body("nope").send().await.unwrap();
     assert_eq!(garbage.status(), StatusCode::UNPROCESSABLE_ENTITY);

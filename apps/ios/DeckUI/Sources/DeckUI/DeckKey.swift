@@ -3,7 +3,10 @@ import SwiftUI
 public struct DeckKey: View {
     public enum Icon {
         case symbol(String)
+        /// Sits on the key like a glyph.
         case image(Image)
+        /// Covers the whole key, cut to its shape, like an app icon on the Home Screen.
+        case cover(Image)
         case none
     }
 
@@ -89,7 +92,7 @@ extension DeckKey {
     @ViewBuilder private var largeContent: some View {
         switch icon {
         case .symbol(let symbol): Label(name, systemImage: symbol)
-        case .image(let image): Label { Text(name) } icon: { image.resizable().scaledToFit() }
+        case .image(let image), .cover(let image): Label { Text(name) } icon: { image.resizable().scaledToFit() }
         case .none: Text(name)
         }
     }
@@ -136,7 +139,8 @@ struct KeyFace: View {
     @Environment(\.deckKeyIsPressed) private var isPressed
     @Environment(\.isEnabled) private var isEnabled
 
-    static func corner(_ side: CGFloat) -> CGFloat { (side * 0.12).rounded() }
+    /// The corner of an app icon, so app icons and photos fit the key exactly.
+    static func corner(_ side: CGFloat) -> CGFloat { (side * 0.2237).rounded() }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.corner(side), style: .continuous) }
     private var pad: CGFloat { (side * 0.08).rounded() }
@@ -150,6 +154,9 @@ struct KeyFace: View {
     private var isTextOnly: Bool {
         if case .none = icon { true } else { false }
     }
+    private var cover: Image? {
+        if case .cover(let image) = icon { image } else { nil }
+    }
     private var caption: String? {
         if case .failed(let message) = status { return message ?? String(localized: "Failed", bundle: .module) }
         return title.isEmpty ? nil : title
@@ -162,13 +169,19 @@ struct KeyFace: View {
         return background?.color ?? DeckColor.key
     }
     private var prefersDarkGlyph: Bool {
-        !isFailed && background?.prefersDarkGlyph == true
+        !isFailed && cover == nil && background?.prefersDarkGlyph == true
     }
     private var onFill: Color { prefersDarkGlyph ? .black : .white }
-    private var pressedTint: Color { prefersDarkGlyph ? .black.opacity(0.16) : .white.opacity(0.14) }
+    private var pressedTint: Color {
+        if cover != nil { return .black.opacity(0.2) }
+        return prefersDarkGlyph ? .black.opacity(0.16) : .white.opacity(0.14)
+    }
 
     var body: some View {
         ZStack {
+            if let cover {
+                coverArt(cover)
+            }
             center
                 .frame(width: side, height: iconBox)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -177,17 +190,40 @@ struct KeyFace: View {
                 Image(systemName: "chevron.forward")
                     .font(.system(size: titleSize * 0.9, weight: .bold))
                     .foregroundStyle(onFill.opacity(0.85))
+                    .shadow(color: .black.opacity(cover == nil ? 0 : 0.6), radius: 2, y: 1)
                     .padding(pad)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         .frame(width: side, height: side)
         .background(fill, in: shape)
+        .clipShape(shape)
         .overlay(shape.fill(isPressed ? pressedTint : .clear))
         .contentShape(shape)
         .opacity(isEnabled ? 1 : 0.35)
         .animation(.easeInOut(duration: 0.2), value: status)
         .animation(.easeInOut(duration: 0.25), value: isEnabled)
+    }
+
+    /// The picture under everything else, with a scrim that keeps the title readable and a veil while a press shows.
+    private func coverArt(_ image: Image) -> some View {
+        image
+            .resizable()
+            .scaledToFill()
+            .frame(width: side, height: side)
+            .overlay(alignment: .bottom) {
+                if caption != nil {
+                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: side * 0.55)
+                }
+            }
+            .overlay {
+                if isFailed {
+                    KeyColor.failure.color.opacity(0.9)
+                } else if status != .idle {
+                    Color.black.opacity(0.55)
+                }
+            }
     }
 
     @ViewBuilder private var center: some View {
@@ -202,7 +238,7 @@ struct KeyFace: View {
         case .succeeded:
             Image(systemName: "checkmark")
                 .font(.system(size: glyphSize, weight: .bold))
-                .foregroundStyle(background == nil ? DeckColor.success : onFill)
+                .foregroundStyle(background == nil && cover == nil ? DeckColor.success : onFill)
                 .transition(.opacity)
         case .failed:
             Image(systemName: "xmark")
@@ -223,7 +259,7 @@ struct KeyFace: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: glyphSize * 1.6, height: glyphSize * 1.6)
-        case .none:
+        case .cover, .none:
             EmptyView()
         }
     }

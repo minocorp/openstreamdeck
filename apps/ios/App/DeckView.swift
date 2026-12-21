@@ -257,7 +257,8 @@ struct KeyCell: View {
     }
 
     private var icon: DeckKey.Icon {
-        session.images[button.imageID].map { .image(Image(decorative: $0, scale: 1)) } ?? .none
+        guard let image = session.images[button.imageID].map({ Image(decorative: $0, scale: 1) }) else { return .none }
+        return button.imageFills ? .cover(image) : .image(image)
     }
 
     private var status: DeckKey.Status {

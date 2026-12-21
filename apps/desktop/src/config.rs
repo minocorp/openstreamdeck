@@ -105,10 +105,20 @@ pub struct Folder {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum Icon {
-    Builtin { name: String },
+    Builtin {
+        name: String,
+    },
     AppIcon,
-    Emoji { value: String },
-    Image { path: String },
+    Emoji {
+        value: String,
+    },
+    Image {
+        path: String,
+        /// Covers the whole key instead of sitting on it as an icon.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        fill: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -493,6 +503,15 @@ mod tests {
             config.grid = Grid { columns, rows };
             assert_eq!(config.validate(), Err(Invalid::Grid(columns, rows)));
         }
+    }
+
+    #[test]
+    fn pictures_cover_the_key_only_when_asked() {
+        let icon: Icon = serde_json::from_str(r#"{ "type": "image", "path": "images/a.png" }"#).unwrap();
+        assert_eq!(icon, Icon::Image { path: "images/a.png".into(), fill: false });
+        assert_eq!(serde_json::to_string(&icon).unwrap(), r#"{"type":"image","path":"images/a.png"}"#);
+        let cover = Icon::Image { path: "images/a.png".into(), fill: true };
+        assert_eq!(serde_json::to_string(&cover).unwrap(), r#"{"type":"image","path":"images/a.png","fill":true}"#);
     }
 
     #[test]

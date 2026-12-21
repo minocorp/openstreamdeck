@@ -19,7 +19,7 @@ import type { Grid } from "./generated/Grid";
 import type { Page } from "./generated/Page";
 import { GridMenu } from "./GridMenu";
 import { t } from "./i18n";
-import { KeyFace } from "./KeyFace";
+import { keyCorner, KeyFace } from "./KeyFace";
 import { buttonAt, cellCount, type Cell, type Target } from "./model";
 import { summarize } from "./summary";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
@@ -146,7 +146,7 @@ export function Deck(props: Props) {
               ))}
               <DragOverlay dropAnimation={null}>
                 {dragging && (
-                  <div className="relative size-full scale-105 rounded-[12%] shadow-[0_14px_30px_rgb(0_0_0/0.45)]">
+                  <div className={cn("relative size-full scale-105 shadow-[0_14px_30px_rgb(0_0_0/0.45)]", keyCorner)}>
                     <KeyFace button={dragging} image={previews[dragging.id]} />
                   </div>
                 )}
@@ -261,7 +261,8 @@ function KeySlot(props: {
         }}
         data-key={button.id}
         className={cn(
-          "relative aspect-square touch-none rounded-[12%] transition-[scale,filter] duration-100 hover:brightness-[1.18]",
+          "relative aspect-square touch-none transition-[scale,filter] duration-100 hover:brightness-[1.18]",
+          keyCorner,
           focus,
           props.selected && ring,
           drag.isDragging && "opacity-25",
@@ -298,7 +299,8 @@ function EmptySlot(props: { cell: Cell; onCreate: (cell: Cell, key: NewKey) => v
         ref={drop.setNodeRef}
         aria-label={t.addKey}
         className={cn(
-          "relative grid aspect-square place-items-center rounded-[12%] bg-key-empty text-transparent transition-[filter] duration-100 [container-type:size] hover:brightness-[1.4] hover:text-white/45 focus-visible:text-white/45 data-popup-open:text-white/45",
+          "relative grid aspect-square place-items-center bg-key-empty text-transparent transition-[filter] duration-100 [container-type:size] hover:brightness-[1.4] hover:text-white/45 focus-visible:text-white/45 data-popup-open:text-white/45",
+          keyCorner,
           focus,
           opened,
           drop.isOver && cn(target, "text-white/45"),
@@ -321,7 +323,8 @@ function BackKey({ page, onBack }: { page: number; onBack: () => void }) {
       ref={drop.setNodeRef}
       aria-label={t.back}
       className={cn(
-        "relative grid aspect-square place-items-center rounded-[12%] bg-key text-white transition-[scale,filter] duration-100 [container-type:size] hover:brightness-[1.18]",
+        "relative grid aspect-square place-items-center bg-key text-white transition-[scale,filter] duration-100 [container-type:size] hover:brightness-[1.18]",
+        keyCorner,
         focus,
         drop.isOver && cn("scale-105", ring),
       )}

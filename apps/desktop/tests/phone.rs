@@ -195,6 +195,7 @@ async fn pairs_shows_the_profile_and_runs_presses() {
     assert_eq!(buttons[2].image_id, "");
     assert_eq!(buttons[3].folder.as_ref().unwrap().pages[0].buttons[0].id, "b_play");
     assert_eq!(show.grid, Some(proto::GridSize { columns: 5, rows: 3 }));
+    assert!(buttons.iter().all(|button| !button.image_fills));
     assert_eq!(show.images.len(), 4);
     for id in [&buttons[0].image_id, &buttons[1].image_id, &buttons[3].image_id] {
         assert!(show.images[id].starts_with(b"\x89PNG"));

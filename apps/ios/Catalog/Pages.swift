@@ -16,6 +16,15 @@ struct KeyPage: View {
                     sample("Folder", DeckKey("Music", icon: .symbol("music.note"), background: .pink, isFolder: true))
                     sample("Bright background", DeckKey("Notes", icon: .symbol("note.text"), background: .yellow))
                 }
+                section("Covering pictures") {
+                    sample("Photo", DeckKey("Trip", icon: .cover(SampleArt.photo)))
+                    sample("Photo only", DeckKey("", icon: .cover(SampleArt.photo)))
+                    sample("App icon", DeckKey("", icon: .cover(SampleArt.appIcon)))
+                    sample("Folder", DeckKey("Albums", icon: .cover(SampleArt.photo), isFolder: true))
+                    sample("Running", DeckKey("Trip", icon: .cover(SampleArt.photo), status: .running))
+                    sample("Done", DeckKey("", icon: .cover(SampleArt.appIcon), status: .succeeded))
+                    sample("Failed", DeckKey("Trip", icon: .cover(SampleArt.photo), status: .failed("Exited with 1")))
+                }
                 section("Status") {
                     sample("Running", DeckKey("Build", icon: .symbol("hammer.fill"), background: .indigo, status: .running))
                     sample("Done", DeckKey("Deploy", icon: .symbol("paperplane.fill"), background: .orange, status: .succeeded))
