@@ -81,17 +81,17 @@ struct AddComputerView: View {
         case nil where model.didPair: String(localized: "Connected")
         case nil where isConnecting: String(localized: "Connecting…")
         case nil where foreignCode: String(localized: "This isn't an OpenStreamDeck code")
-        case nil: String(localized: "Scan the code on your Mac")
+        case nil: String(localized: "Scan the code on your computer")
         case .some: String(localized: "Couldn't Connect")
         }
     }
 
     private var detail: String {
         switch failure {
-        case nil: String(localized: "In OpenStreamDeck in the Mac menu bar, choose Connect Phone to show a code.")
-        case .unreachable: String(localized: "Make sure this device and your Mac are on the same network.")
+        case nil: String(localized: "In OpenStreamDeck on your computer, choose Connect Phone to show a code.")
+        case .unreachable: String(localized: "Make sure this device and your computer are on the same network.")
         case .incompatible: String(localized: "Update OpenStreamDeck on both devices.")
-        case .pairingCodeInvalid, .tokenInvalid: String(localized: "This code has expired or was already used. Show a new code on your Mac.")
+        case .pairingCodeInvalid, .tokenInvalid: String(localized: "This code has expired or was already used. Show a new code on your computer.")
         }
     }
 
