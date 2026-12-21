@@ -1,0 +1,90 @@
+name: Android Release
+
+# An android-v* tag publishes a signed release APK on GitHub Releases (without replacing releases/latest,
+# which the Mac Sparkle appcast relies on). Running it by hand from main is a dry run that keeps the APK
+# as a workflow artifact.
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  PUBLISH: ${{ github.event_name == 'push' }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: java
+      - uses: gradle/actions/setup-gradle@f29f5a9d7b09a7c6b29859002d29d24e1674c884 # v5.0.1
+
+      - name: read the version, which a tag must match
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' apps/android/app/build.gradle.kts)
+          test -n "$version"
+          if [ "$PUBLISH" = true ] && [ "$GITHUB_REF_NAME" != "android-v$version" ]; then
+            echo "::error::$GITHUB_REF_NAME does not match versionName $version in apps/android/app/build.gradle.kts"
+            exit 1
+          fi
+          {
+            echo "VERSION=$version"
+            echo "BUILD_NUMBER=$(date -u +%y%j%H%M)"
+            echo "APK=$RUNNER_TEMP/OpenStreamDeck-$version.apk"
+          } >> "$GITHUB_ENV"
+
+      - name: decode the release keystore
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          keystore="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
+          echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+
+      - name: build and sign the release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mise run android:release
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "$APK"
+          (cd "$RUNNER_TEMP" && sha256sum "OpenStreamDeck-$VERSION.apk" > "OpenStreamDeck-$VERSION.apk.sha256")
+
+      - name: keep the dry run
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenStreamDeck-android-${{ env.VERSION }}
+          path: |
+            ${{ env.APK }}
+            ${{ env.APK }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: publish the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --latest=false \
+            --title "OpenStreamDeck for Android $VERSION" \
+            --generate-notes \
+            "$APK" "${APK}.sha256"
+
+      - name: remove the signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"

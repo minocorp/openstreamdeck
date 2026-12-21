@@ -2,7 +2,7 @@
 
 Effective December 20, 2026.
 
-OpenStreamDeck is made by Mino ([minocorp.io](https://minocorp.io)). It turns an iPhone or iPad into buttons for your own Mac. This policy covers the iPhone and iPad app and the Mac app.
+OpenStreamDeck is made by Mino ([minocorp.io](https://minocorp.io)). It turns an iPhone, iPad, or Android device into buttons for your own Mac. This policy covers the iPhone, iPad, Android, and Mac apps.
 
 ## What we collect
 
@@ -11,6 +11,7 @@ Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no thi
 ## What stays on your devices
 
 - **iPhone and iPad:** the computers you paired with (their name, network address and certificate fingerprint) and your settings are kept in the app's storage. The access token for each computer is kept in the Keychain. Removing a computer in Settings deletes its details and its token.
+- **Android:** the computers you paired with and your settings are kept in app-private storage (excluded from cloud backup and device transfer). Access tokens are encrypted with a key stored in the Android Keystore. Removing a computer in Settings deletes its details and its token.
 - **Mac:** your buttons, profiles, images and the list of paired phones are kept in `~/Library/Application Support/OpenStreamDeck`.
 
 ## Network

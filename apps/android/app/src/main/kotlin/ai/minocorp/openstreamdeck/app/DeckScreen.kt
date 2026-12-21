@@ -1,0 +1,565 @@
+package ai.minocorp.openstreamdeck.app
+
+import ai.minocorp.openstreamdeck.kit.DeckSession
+import ai.minocorp.openstreamdeck.ui.DeckColor
+import ai.minocorp.openstreamdeck.ui.DeckEmptyKey
+import ai.minocorp.openstreamdeck.ui.DeckGrid
+import ai.minocorp.openstreamdeck.ui.DeckKey
+import ai.minocorp.openstreamdeck.ui.DeckKeyIcon
+import ai.minocorp.openstreamdeck.ui.DeckKeyStatus
+import ai.minocorp.openstreamdeck.ui.DeckSpacing
+import ai.minocorp.openstreamdeck.ui.KeyColor
+import android.annotation.SuppressLint
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowCircleDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import deck.v1.Button as ProtoButton
+import deck.v1.Page
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val BAR_HEIGHT = 48.dp
+private const val STATUS_DELAY_MS = 1500L
+
+@Composable
+fun DeckScreen(
+    model: AppModel,
+    uiState: AppUiState,
+    session: DeckSession?,
+    snapshot: DeckSession.Snapshot?,
+) {
+    val grid = if (snapshot?.profile != null) snapshot.grid else uiState.lastGrid
+    val levels = snapshot?.levels.orEmpty()
+    val top = levels.lastOrNull()
+    val hasBackKey = levels.size > 1
+    val decodedImages = rememberDecodedImages(snapshot?.images.orEmpty())
+    val pagesByLevel = remember { mutableStateMapOf<String, Int>() }
+
+    LaunchedEffect(levels.map { it.id }) {
+        val activeIds = levels.map { it.id }.toSet()
+        pagesByLevel.keys.retainAll(activeIds)
+    }
+
+    BackHandler(enabled = hasBackKey && uiState.overlay == AppOverlay.None) {
+        session?.closeFolder()
+    }
+
+    val statusText = when (snapshot?.state) {
+        DeckSession.State.Connecting -> {
+            val computerName = session?.computer?.name.orEmpty()
+            if (computerName.isEmpty()) stringResource(R.string.connecting_ellipsis)
+            else stringResource(R.string.connecting_to_computer, computerName)
+        }
+        DeckSession.State.Reconnecting -> stringResource(R.string.reconnecting_ellipsis)
+        DeckSession.State.Connected, is DeckSession.State.Failed, null -> null
+    }
+
+    var showsStatus by remember { mutableStateOf(false) }
+    LaunchedEffect(statusText) {
+        showsStatus = false
+        if (statusText != null) {
+            delay(STATUS_DELAY_MS)
+            showsStatus = true
+        }
+    }
+
+    val shownStatus = if (showsStatus) statusText else null
+    val announcedProfile = snapshot?.announcedProfile
+
+    val usesRail = LocalConfiguration.current.screenHeightDp < 480
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DeckColor.deck)
+            .displayCutoutPadding(),
+    ) {
+        Crossfade(
+            targetState = top?.id,
+            animationSpec = tween(durationMillis = 150),
+            label = "deckLevelCrossfade",
+        ) { levelId ->
+            val level = levels.firstOrNull { it.id == levelId } ?: top
+            DeckPagerContent(
+                session = session,
+                snapshot = snapshot,
+                pages = level?.pages.orEmpty(),
+                grid = grid,
+                hasBackKey = hasBackKey,
+                images = decodedImages,
+                initialPage = levelId?.let { pagesByLevel[it] } ?: 0,
+                onPageChanged = { page -> if (levelId != null) pagesByLevel[levelId] = page },
+                usesRail = usesRail,
+                shownStatus = shownStatus,
+                announcedProfile = announcedProfile,
+            )
+        }
+
+        val terminalFailure = (snapshot?.state as? DeckSession.State.Failed)?.failure
+        if (terminalFailure == DeckSession.Failure.TokenInvalid || terminalFailure == DeckSession.Failure.Incompatible) {
+            DeckFailureOverlay(
+                failure = terminalFailure,
+                computerName = session?.computer?.name.orEmpty(),
+                onPairAgain = model::openAddComputer,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = DeckSpacing.sm)
+                .size(BAR_HEIGHT),
+            contentAlignment = Alignment.Center,
+        ) {
+            DeckMenuButton(
+                model = model,
+                uiState = uiState,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeckPagerContent(
+    session: DeckSession?,
+    snapshot: DeckSession.Snapshot?,
+    pages: List<Page>,
+    grid: DeckSession.Grid,
+    hasBackKey: Boolean,
+    images: Map<String, ImageBitmap>,
+    initialPage: Int,
+    onPageChanged: (Int) -> Unit,
+    usesRail: Boolean,
+    shownStatus: String?,
+    announcedProfile: String?,
+) {
+    val pageCount = pages.size.coerceAtLeast(1)
+    val clampedInitial = initialPage.coerceIn(0, pageCount - 1)
+    val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { pageCount })
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState.currentPage) {
+        onPageChanged(pagerState.currentPage)
+    }
+
+    val hasNotice = shownStatus != null || announcedProfile != null
+
+    val pagerArea: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier = modifier) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+            ) { pageIndex ->
+                val buttons = if (pageIndex < pages.size) pages[pageIndex].buttons else emptyList()
+                DeckPageGrid(
+                    buttons = buttons,
+                    grid = grid,
+                    hasBackKey = hasBackKey,
+                    session = session,
+                    snapshot = snapshot,
+                    images = images,
+                    usesRail = usesRail,
+                )
+            }
+
+            if (usesRail) {
+                AnimatedVisibility(
+                    visible = hasNotice,
+                    enter = fadeIn(tween(200)),
+                    exit = fadeOut(tween(200)),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.85f))
+                            .padding(horizontal = DeckSpacing.lg, vertical = DeckSpacing.sm),
+                    ) {
+                        DeckNotice(shownStatus = shownStatus, announcedProfile = announcedProfile)
+                    }
+                }
+            }
+        }
+    }
+
+    val indicatorBar: @Composable () -> Unit = {
+        Box(
+            modifier = if (usesRail) {
+                Modifier
+                    .padding(end = DeckSpacing.sm)
+                    .width(BAR_HEIGHT)
+                    .fillMaxHeight()
+                    .padding(vertical = BAR_HEIGHT)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .height(BAR_HEIGHT)
+                    .padding(horizontal = BAR_HEIGHT)
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                hasNotice && !usesRail -> {
+                    DeckNotice(shownStatus = shownStatus, announcedProfile = announcedProfile)
+                }
+                pageCount > 1 -> {
+                    PageDots(
+                        count = pageCount,
+                        current = pagerState.currentPage,
+                        vertical = usesRail,
+                        onSelect = { target ->
+                            coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (usesRail) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            pagerArea(Modifier.weight(1f).fillMaxHeight())
+            indicatorBar()
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            pagerArea(Modifier.weight(1f).fillMaxWidth())
+            indicatorBar()
+        }
+    }
+}
+
+@Composable
+private fun DeckPageGrid(
+    buttons: List<ProtoButton>,
+    grid: DeckSession.Grid,
+    hasBackKey: Boolean,
+    session: DeckSession?,
+    snapshot: DeckSession.Snapshot?,
+    images: Map<String, ImageBitmap>,
+    usesRail: Boolean,
+) {
+    val cells = remember(buttons, grid, hasBackKey) {
+        val array = arrayOfNulls<ProtoButton>(grid.cells)
+        val minSlot = if (hasBackKey) 1 else 0
+        for (button in buttons) {
+            if (button.slot in minSlot until grid.cells) {
+                array[button.slot] = button
+            }
+        }
+        array
+    }
+
+    val isConnected = snapshot?.state == DeckSession.State.Connected
+
+    DeckGrid(
+        columns = grid.columns,
+        rows = grid.rows,
+        spacing = DeckSpacing.md,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = DeckSpacing.md,
+                end = DeckSpacing.md,
+                top = DeckSpacing.md,
+                bottom = if (usesRail) DeckSpacing.md else 0.dp,
+            ),
+    ) {
+        for (index in 0 until grid.cells) {
+            when {
+                index == 0 && hasBackKey -> {
+                    DeckKey(
+                        title = stringResource(R.string.back),
+                        icon = DeckKeyIcon.Vector(Icons.AutoMirrored.Rounded.ArrowBack),
+                        enabled = isConnected,
+                        onClick = { session?.closeFolder() },
+                    )
+                }
+                cells[index] != null -> {
+                    val button = cells[index]!!
+                    val bitmap = images[button.image_id]
+                    val icon = when {
+                        bitmap == null -> DeckKeyIcon.None
+                        button.image_fills -> DeckKeyIcon.Cover(bitmap)
+                        else -> DeckKeyIcon.Glyph(bitmap)
+                    }
+                    val status = when (val s = snapshot?.statuses?.get(button.id)) {
+                        null -> DeckKeyStatus.Idle
+                        DeckSession.PressStatus.Running -> DeckKeyStatus.Running
+                        DeckSession.PressStatus.Succeeded -> DeckKeyStatus.Succeeded
+                        is DeckSession.PressStatus.Failed -> DeckKeyStatus.Failed(s.message)
+                    }
+                    DeckKey(
+                        title = button.title,
+                        icon = icon,
+                        background = button.background_color?.let { KeyColor.of(it) },
+                        isFolder = button.folder != null,
+                        status = status,
+                        enabled = isConnected,
+                        onClick = {
+                            if (button.folder != null) {
+                                session?.openFolder(button.id)
+                            } else {
+                                session?.press(button.id)
+                            }
+                        },
+                    )
+                }
+                else -> DeckEmptyKey()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckNotice(shownStatus: String?, announcedProfile: String?) {
+    when {
+        shownStatus != null -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DeckSpacing.sm),
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = shownStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        announcedProfile != null -> {
+            Text(
+                text = stringResource(R.string.profile_announced, announcedProfile),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageDots(
+    count: Int,
+    current: Int,
+    vertical: Boolean,
+    onSelect: (Int) -> Unit,
+) {
+    val content: @Composable () -> Unit = {
+        for (i in 0 until count) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (i == current) Color.White else Color.White.copy(alpha = 0.28f),
+                    )
+                    .clickable { onSelect(i) },
+            )
+        }
+    }
+
+    if (vertical) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            content()
+        }
+    } else {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DeckMenuButton(
+    model: AppModel,
+    uiState: AppUiState,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = stringResource(R.string.menu),
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            for (computer in uiState.computers) {
+                val selected = computer.id == uiState.currentId
+                DropdownMenuItem(
+                    text = { Text(computer.name.ifBlank { computer.id }) },
+                    trailingIcon = if (selected) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        model.select(computer.id)
+                    },
+                )
+            }
+            if (uiState.computers.isNotEmpty()) {
+                HorizontalDivider()
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.add_computer)) },
+                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    model.openAddComputer()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.settings)) },
+                leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    model.openSettings()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeckFailureOverlay(
+    failure: DeckSession.Failure,
+    computerName: String,
+    onPairAgain: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DeckColor.deck)
+            .padding(DeckSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = if (failure == DeckSession.Failure.TokenInvalid) {
+                Icons.Rounded.LinkOff
+            } else {
+                Icons.Rounded.ArrowCircleDown
+            },
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(48.dp),
+        )
+        Spacer(modifier = Modifier.height(DeckSpacing.lg))
+        Text(
+            text = stringResource(
+                if (failure == DeckSession.Failure.TokenInvalid) R.string.not_paired
+                else R.string.update_needed,
+            ),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(DeckSpacing.sm))
+        Text(
+            text = stringResource(
+                if (failure == DeckSession.Failure.TokenInvalid) R.string.not_paired_description
+                else R.string.update_needed_description,
+                computerName,
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (failure == DeckSession.Failure.TokenInvalid) {
+            Spacer(modifier = Modifier.height(DeckSpacing.xl))
+            Button(onClick = onPairAgain) {
+                Text(stringResource(R.string.pair_again))
+            }
+        }
+    }
+}
