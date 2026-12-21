@@ -55,10 +55,14 @@ struct GridPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DeckSpacing.lg) {
-                Text("Full page").font(.headline)
-                grid(SampleDeck.full)
+                Text("Full page, 5 × 3").font(.headline)
+                grid(SampleDeck.full, columns: 5, rows: 3)
                 Text("Partial page keeps the same grid").font(.headline)
-                grid(SampleDeck.partial)
+                grid(SampleDeck.partial, columns: 5, rows: 3)
+                Text("Tall, 3 × 5").font(.headline)
+                grid(SampleDeck.full, columns: 3, rows: 5)
+                Text("Large, 8 × 4").font(.headline)
+                grid(SampleDeck.full, columns: 8, rows: 4)
             }
             .padding(DeckSpacing.lg)
         }
@@ -66,16 +70,17 @@ struct GridPage: View {
         .environment(\.colorScheme, .dark)
     }
 
-    private func grid(_ keys: [SampleKey]) -> some View {
-        DeckGrid(capacity: SampleDeck.capacity) {
-            ForEach(keys) { key in
+    private func grid(_ keys: [SampleKey], columns: Int, rows: Int) -> some View {
+        let shown = keys.prefix(columns * rows)
+        return DeckGrid(columns: columns, rows: rows) {
+            ForEach(shown) { key in
                 DeckKey(key.title, icon: .symbol(key.symbol), background: key.color, isFolder: key.isFolder)
             }
-            ForEach(keys.count..<SampleDeck.capacity, id: \.self) { _ in
+            ForEach(shown.count..<columns * rows, id: \.self) { _ in
                 DeckEmptyKey()
             }
         }
-        .frame(height: 440)
+        .frame(height: rows > columns ? 600 : 300)
     }
 }
 

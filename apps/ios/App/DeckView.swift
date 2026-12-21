@@ -4,20 +4,32 @@ import SwiftUI
 import UIKit
 
 struct DeckView: View {
-    static let capacity = 15
-
     let session: DeckSession?
     @State private var pages: [String: Int] = [:]
+    // The last grid shown, so the deck opens in its shape before the computer sends the profile.
+    @AppStorage("gridColumns") private var lastColumns = DeckSession.Grid.standard.columns
+    @AppStorage("gridRows") private var lastRows = DeckSession.Grid.standard.rows
+
+    private var grid: DeckSession.Grid {
+        if let session, session.profile != nil { return session.grid }
+        return DeckSession.Grid(columns: lastColumns, rows: lastRows)
+    }
 
     var body: some View {
         let levels = session?.levels ?? []
         let top = levels.last
         ZStack {
-            DeckPager(session: session, pages: top?.pages ?? [], hasBackKey: levels.count > 1, page: page(of: top?.id))
+            DeckPager(session: session, pages: top?.pages ?? [], grid: grid, hasBackKey: levels.count > 1, page: page(of: top?.id))
                 .id(top?.id)
                 .transition(.opacity)
         }
         .animation(.easeOut(duration: 0.15), value: top?.id)
+        .onChange(of: grid, initial: true) { _, grid in
+            lastColumns = grid.columns
+            lastRows = grid.rows
+            Orientation.lock(Orientation.mask(for: grid))
+        }
+        .onDisappear { Orientation.lock(.allButUpsideDown) }
         .onChange(of: levels.map(\.id)) { _, ids in
             pages = pages.filter { ids.contains($0.key) }
         }
@@ -53,6 +65,7 @@ struct DeckPager: View {
 
     let session: DeckSession?
     let pages: [DeckPage]
+    let grid: DeckSession.Grid
     let hasBackKey: Bool
     @Binding var page: Int
     @State private var dragX: CGFloat = 0
@@ -163,8 +176,8 @@ struct DeckPager: View {
 
     private func grid(_ buttons: [DeckButton]) -> some View {
         let cells = cells(for: buttons)
-        return DeckGrid(capacity: DeckView.capacity) {
-            ForEach(0..<DeckView.capacity, id: \.self) { index in
+        return DeckGrid(columns: grid.columns, rows: grid.rows) {
+            ForEach(0..<grid.cells, id: \.self) { index in
                 if index == 0, hasBackKey {
                     if let session {
                         BackKey(session: session)
@@ -184,10 +197,10 @@ struct DeckPager: View {
     }
 
     private func cells(for buttons: [DeckButton]) -> [DeckButton?] {
-        var cells = [DeckButton?](repeating: nil, count: DeckView.capacity)
+        var cells = [DeckButton?](repeating: nil, count: grid.cells)
         for button in buttons {
             let slot = Int(button.slot)
-            if slot >= (hasBackKey ? 1 : 0), slot < DeckView.capacity {
+            if slot >= (hasBackKey ? 1 : 0), slot < grid.cells {
                 cells[slot] = button
             }
         }

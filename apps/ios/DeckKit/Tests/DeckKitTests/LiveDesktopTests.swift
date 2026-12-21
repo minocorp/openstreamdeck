@@ -16,6 +16,7 @@ struct LiveDesktopTests {
         try await eventually { session.state == .connected && session.profile != nil }
         let buttons = try #require(session.levels.first?.pages.first?.buttons)
         #expect(buttons.map(\.title) == ["Quick", "Slow", "Fail", "Tools"])
+        #expect(session.grid == .standard)
         #expect(session.images[buttons[0].imageID] != nil)
         #expect(buttons[2].backgroundColor == 0xE9152D)
 

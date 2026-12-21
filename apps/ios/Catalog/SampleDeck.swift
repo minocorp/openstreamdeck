@@ -23,8 +23,6 @@ struct SampleKey: Identifiable {
 }
 
 enum SampleDeck {
-    static let capacity = 15
-
     static let full: [SampleKey] = [
         SampleKey(title: "Capture", symbol: "camera.viewfinder", color: .blue),
         SampleKey(title: "Build", symbol: "hammer.fill", color: .indigo),

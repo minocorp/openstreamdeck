@@ -53,6 +53,7 @@ private struct CameraPreview: UIViewRepresentable {
         let view = PreviewView()
         view.previewLayer.videoGravity = .resizeAspectFill
         view.previewLayer.session = context.coordinator.session
+        if let device = context.coordinator.device { view.keepUpright(device) }
         context.coordinator.start()
         return view
     }
@@ -69,11 +70,24 @@ private struct CameraPreview: UIViewRepresentable {
 private final class PreviewView: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var observation: NSKeyValueObservation?
+
+    /// Turns the picture with the interface, which follows the deck's grid and may be sideways.
+    func keepUpright(_ device: AVCaptureDevice) {
+        let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+        self.rotation = rotation
+        observation = rotation.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] rotation, _ in
+            let angle = rotation.videoRotationAngleForHorizonLevelPreview
+            MainActor.assumeIsolated { self?.previewLayer.connection?.videoRotationAngle = angle }
+        }
+    }
 }
 
 @MainActor
 private final class Camera: NSObject, AVCaptureMetadataOutputObjectsDelegate {
     let session = AVCaptureSession()
+    let device = AVCaptureDevice.default(for: .video)
     var onCode: (String) -> Void
     private let queue = DispatchQueue(label: "ai.minocorp.openstreamdeck.camera")
     private var last: String?
@@ -81,7 +95,7 @@ private final class Camera: NSObject, AVCaptureMetadataOutputObjectsDelegate {
     init(onCode: @escaping (String) -> Void) {
         self.onCode = onCode
         super.init()
-        guard let device = AVCaptureDevice.default(for: .video),
+        guard let device,
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input)
         else { return }

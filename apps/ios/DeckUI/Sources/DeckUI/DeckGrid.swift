@@ -11,33 +11,25 @@ public struct DeckGridMetrics: Equatable, Sendable {
         self.side = side
     }
 
-    public static func best(capacity: Int, in size: CGSize, spacing: CGFloat) -> DeckGridMetrics {
-        guard capacity > 0, size.width > 0, size.height > 0 else {
-            return DeckGridMetrics(columns: 1, rows: 1, side: 0)
-        }
-        let candidates = (1...capacity).map { columns in
-            let rows = (capacity + columns - 1) / columns
-            let width = (size.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-            let height = (size.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
-            return DeckGridMetrics(columns: columns, rows: rows, side: max(0, min(width, height)).rounded(.down))
-        }
-        let largest = candidates.map(\.side).max() ?? 0
-        return candidates
-            .filter { $0.side >= largest * 0.9 }
-            .min { a, b in
-                let emptyA = a.columns * a.rows - capacity
-                let emptyB = b.columns * b.rows - capacity
-                return emptyA != emptyB ? emptyA < emptyB : a.side > b.side
-            } ?? DeckGridMetrics(columns: 1, rows: 1, side: 0)
+    /// The largest square keys that lay `columns` by `rows` out in `size`, with `spacing` between them.
+    public static func fitting(columns: Int, rows: Int, in size: CGSize, spacing: CGFloat) -> DeckGridMetrics {
+        let columns = max(columns, 1)
+        let rows = max(rows, 1)
+        let width = (size.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+        let height = (size.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
+        return DeckGridMetrics(columns: columns, rows: rows, side: max(0, min(width, height)).rounded(.down))
     }
 }
 
+/// Square keys on a fixed grid, centered in the space it gets. Subviews fill it in reading order.
 public struct DeckGrid: Layout {
-    public var capacity: Int?
+    public var columns: Int
+    public var rows: Int
     public var spacing: CGFloat
 
-    public init(capacity: Int? = nil, spacing: CGFloat = DeckSpacing.md) {
-        self.capacity = capacity
+    public init(columns: Int = 5, rows: Int = 3, spacing: CGFloat = DeckSpacing.md) {
+        self.columns = columns
+        self.rows = rows
         self.spacing = spacing
     }
 
@@ -46,18 +38,19 @@ public struct DeckGrid: Layout {
     }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let count = max(capacity ?? subviews.count, subviews.count)
-        let metrics = DeckGridMetrics.best(capacity: count, in: bounds.size, spacing: spacing)
+        let metrics = DeckGridMetrics.fitting(columns: columns, rows: rows, in: bounds.size, spacing: spacing)
         let gridWidth = CGFloat(metrics.columns) * metrics.side + CGFloat(metrics.columns - 1) * spacing
         let gridHeight = CGFloat(metrics.rows) * metrics.side + CGFloat(metrics.rows - 1) * spacing
         let origin = CGPoint(x: bounds.midX - gridWidth / 2, y: bounds.midY - gridHeight / 2)
         for (index, subview) in subviews.enumerated() {
-            let column = index % metrics.columns
-            let row = index / metrics.columns
+            guard index < metrics.columns * metrics.rows else {
+                subview.place(at: origin, proposal: .zero)
+                continue
+            }
             subview.place(
                 at: CGPoint(
-                    x: origin.x + CGFloat(column) * (metrics.side + spacing),
-                    y: origin.y + CGFloat(row) * (metrics.side + spacing)
+                    x: origin.x + CGFloat(index % metrics.columns) * (metrics.side + spacing),
+                    y: origin.y + CGFloat(index / metrics.columns) * (metrics.side + spacing)
                 ),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: metrics.side, height: metrics.side)

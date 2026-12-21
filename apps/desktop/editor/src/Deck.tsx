@@ -15,10 +15,12 @@ import { Fragment, useState } from "react";
 import { ActionPicker, type Choice, type NewKey } from "./ActionPicker";
 import { describe } from "./api";
 import type { Button } from "./generated/Button";
+import type { Grid } from "./generated/Grid";
 import type { Page } from "./generated/Page";
+import { GridMenu } from "./GridMenu";
 import { t } from "./i18n";
 import { KeyFace } from "./KeyFace";
-import { buttonAt, PAGE_SIZE, type Cell, type Target } from "./model";
+import { buttonAt, cellCount, type Cell, type Target } from "./model";
 import { summarize } from "./summary";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -28,6 +30,7 @@ type Props = {
   trail: string[];
   inFolder: boolean;
   pages: Page[];
+  grid: Grid;
   previews: Record<string, string>;
   selected: string | null;
   canPaste: boolean;
@@ -43,6 +46,7 @@ type Props = {
   onAddPage: () => void;
   onRemovePage: (page: number) => void;
   onMove: (id: string, target: Target) => void;
+  onGrid: (grid: Grid) => number;
   onError: (message: string) => void;
 };
 
@@ -51,10 +55,12 @@ const focus = "outline-none focus-visible:ring-2 focus-visible:ring-deck-foregro
 const opened = "data-popup-open:ring-2 data-popup-open:ring-deck-foreground data-popup-open:ring-offset-2 data-popup-open:ring-offset-deck";
 const target = "ring-2 ring-deck-foreground/60 ring-offset-2 ring-offset-deck";
 // Wide enough to use the space, small enough that one page fits the window without scrolling.
-const deckWidth = "min(100%, 760px, calc((100vh - 150px) * 5 / 3 + 40px))";
+function deckWidth(grid: Grid): string {
+  return `min(100%, ${Math.min(grid.columns * 152, 1040)}px, calc((100vh - 150px) * ${grid.columns} / ${grid.rows} + 40px))`;
+}
 
 export function Deck(props: Props) {
-  const { pages, previews } = props;
+  const { pages, grid, previews } = props;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const [dragging, setDragging] = useState<Button | null>(null);
   const [menuKey, setMenuKey] = useState<Button | null>(null);
@@ -76,8 +82,11 @@ export function Deck(props: Props) {
         if (event.currentTarget.contains(clicked) && !clicked.closest("button")) props.onSelect(null);
       }}
     >
-      <div className="mx-auto" style={{ width: deckWidth }}>
-      <Trail trail={props.trail} onTrail={props.onTrail} />
+      <div className="mx-auto" style={{ width: deckWidth(grid) }}>
+      <div className="flex items-center justify-between gap-4">
+        <Trail trail={props.trail} onTrail={props.onTrail} />
+        <GridMenu grid={grid} onChange={props.onGrid} />
+      </div>
       <TooltipProvider delay={600}>
         <ContextMenu>
           <ContextMenuTrigger
@@ -113,8 +122,8 @@ export function Deck(props: Props) {
                       )}
                     </div>
                   )}
-                  <div className="grid grid-cols-5 gap-2.5">
-                    {Array.from({ length: PAGE_SIZE }, (_, slot) => {
+                  <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
+                    {Array.from({ length: cellCount(grid) }, (_, slot) => {
                       if (slot === 0 && props.inFolder) return <BackKey key="back" page={index} onBack={() => props.onTrail(props.trail.length - 2)} />;
                       const button = buttonAt(page, slot);
                       return button ? (
@@ -206,7 +215,7 @@ export function Deck(props: Props) {
 
 function Trail({ trail, onTrail }: { trail: string[]; onTrail: (depth: number) => void }) {
   return (
-    <nav className="flex h-14 items-center gap-2 text-lg font-semibold">
+    <nav className="flex h-14 min-w-0 items-center gap-2 text-lg font-semibold">
       {trail.map((name, depth) =>
         depth === trail.length - 1 ? (
           <span key={depth} aria-current="page" className="truncate">

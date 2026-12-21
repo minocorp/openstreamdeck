@@ -3,29 +3,28 @@ import Testing
 @testable import DeckUI
 
 struct DeckGridMetricsTests {
-    @Test func iPhonePortraitUsesThreeByFive() {
-        let metrics = DeckGridMetrics.best(capacity: 15, in: CGSize(width: 358, height: 640), spacing: 12)
-        #expect(metrics.columns == 3)
-        #expect(metrics.rows == 5)
-        #expect(metrics.side == 111)
-    }
-
-    @Test func iPadLandscapeUsesFiveByThree() {
-        let metrics = DeckGridMetrics.best(capacity: 15, in: CGSize(width: 1146, height: 720), spacing: 16)
+    @Test func iPhoneLandscapeFitsFiveByThree() {
+        let metrics = DeckGridMetrics.fitting(columns: 5, rows: 3, in: CGSize(width: 790, height: 350), spacing: 12)
         #expect(metrics.columns == 5)
         #expect(metrics.rows == 3)
+        #expect(metrics.side == 108)
     }
 
-    @Test func emptyDeckHasNoKeys() {
-        let metrics = DeckGridMetrics.best(capacity: 0, in: CGSize(width: 358, height: 640), spacing: 12)
-        #expect(metrics.side == 0)
+    @Test func wideGridsFitTheWidth() {
+        let metrics = DeckGridMetrics.fitting(columns: 8, rows: 4, in: CGSize(width: 1146, height: 720), spacing: 16)
+        #expect(metrics.side == 129)
     }
 
-    @Test(arguments: [1, 2, 5, 6, 9, 12, 15, 20, 32])
-    func gridAlwaysFits(capacity: Int) {
+    @Test func noRoomMeansNoKeys() {
+        #expect(DeckGridMetrics.fitting(columns: 5, rows: 3, in: .zero, spacing: 12).side == 0)
+        #expect(DeckGridMetrics.fitting(columns: 0, rows: 0, in: CGSize(width: 100, height: 100), spacing: 12).columns == 1)
+    }
+
+    @Test(arguments: [(2, 2), (3, 2), (5, 3), (3, 5), (8, 4), (4, 8), (8, 8)])
+    func gridAlwaysFits(columns: Int, rows: Int) {
         let size = CGSize(width: 358, height: 640)
-        let metrics = DeckGridMetrics.best(capacity: capacity, in: size, spacing: 12)
-        #expect(metrics.columns * metrics.rows >= capacity)
+        let metrics = DeckGridMetrics.fitting(columns: columns, rows: rows, in: size, spacing: 12)
+        #expect(metrics.side > 0)
         #expect(CGFloat(metrics.columns) * metrics.side + CGFloat(metrics.columns - 1) * 12 <= size.width)
         #expect(CGFloat(metrics.rows) * metrics.side + CGFloat(metrics.rows - 1) * 12 <= size.height)
     }

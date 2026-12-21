@@ -14,7 +14,7 @@ enum ConnectionError: Error {
 /// desktop's self-signed certificate against the system's trusted roots whenever the address is not on the
 /// local network, such as a Tailscale address, and refuses it even after the fingerprint matched.
 final class DeckConnection: Sendable {
-    static let subprotocol = "deck.v1"
+    static let subprotocol = "deck.v2"
     private static let maximumMessageSize = 32 << 20
     private static let handshakeTimeout = Duration.seconds(5)
 

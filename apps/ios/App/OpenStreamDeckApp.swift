@@ -1,9 +1,11 @@
+import DeckKit
 import DeckUI
 import SwiftUI
 import UIKit
 
 @main
 struct OpenStreamDeckApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
@@ -62,5 +64,35 @@ struct WelcomeView: View {
                 .controlSize(.large)
         }
         .background(DeckColor.background)
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Orientation.allowed
+    }
+}
+
+/// Turns an iPhone to the shape of the deck's grid: wide grids sideways, tall ones upright. An iPad turns freely
+/// and fits the grid to whichever way it is held.
+@MainActor
+enum Orientation {
+    fileprivate static var allowed = UIInterfaceOrientationMask.allButUpsideDown
+
+    static func mask(for grid: DeckSession.Grid) -> UIInterfaceOrientationMask {
+        if grid.columns > grid.rows { return .landscape }
+        if grid.rows > grid.columns { return .portrait }
+        return .allButUpsideDown
+    }
+
+    static func lock(_ mask: UIInterfaceOrientationMask) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, mask != allowed else { return }
+        allowed = mask
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
     }
 }

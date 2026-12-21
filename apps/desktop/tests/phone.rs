@@ -194,6 +194,7 @@ async fn pairs_shows_the_profile_and_runs_presses() {
     assert_eq!(buttons[0].background_color, Some(0x1E6EF4));
     assert_eq!(buttons[2].image_id, "");
     assert_eq!(buttons[3].folder.as_ref().unwrap().pages[0].buttons[0].id, "b_play");
+    assert_eq!(show.grid, Some(proto::GridSize { columns: 5, rows: 3 }));
     assert_eq!(show.images.len(), 4);
     for id in [&buttons[0].image_id, &buttons[1].image_id, &buttons[3].image_id] {
         assert!(show.images[id].starts_with(b"\x89PNG"));
@@ -303,13 +304,42 @@ async fn refuses_wrong_certificates_and_protocols() {
     let desktop = Desktop::start().await;
     assert!(desktop.connect_with(&"0".repeat(64), Some(phone::SUBPROTOCOL)).await.is_err());
     // The upgrade itself succeeds and picks no protocol, so the phone can tell the versions apart from a network failure.
-    let other_version = desktop.connect_with(&desktop.core.identity.fingerprint(), Some("deck.v2")).await;
+    let other_version = desktop.connect_with(&desktop.core.identity.fingerprint(), Some("deck.v9")).await;
     assert!(matches!(
         other_version,
         Err(Error::Protocol(ProtocolError::SecWebSocketSubProtocolError(SubProtocolError::NoSubProtocol)))
     ));
     let mut no_version = desktop.connect_with(&desktop.core.identity.fingerprint(), None).await.unwrap();
     assert_eq!(receive(&mut no_version).await, None);
+}
+
+#[tokio::test]
+async fn shows_larger_grids_and_fits_them_to_older_phones() {
+    let desktop = Desktop::start().await;
+    let mut config = common::config();
+    config.grid = openstreamdeck::config::Grid { columns: 8, rows: 4 };
+    // Row 1, column 6 on the 8x4 grid: past the five columns an older phone has.
+    config.profiles[0].pages[0].buttons[2].slot = 13;
+    desktop.core.update_config(config).unwrap();
+    let (mut socket, token) = pair(&desktop).await;
+    let show = show_profile(&mut socket).await;
+    assert_eq!(show.grid, Some(proto::GridSize { columns: 8, rows: 4 }));
+    let slots = |show: &proto::ShowProfile| {
+        show.profile.as_ref().unwrap().pages[0].buttons.iter().map(|b| (b.id.clone(), b.slot)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        slots(&show),
+        [("b_capture".into(), 0), ("b_rocket".into(), 1), ("b_exit".into(), 13), ("b_media".into(), 3)]
+    );
+    drop(socket);
+
+    let mut older =
+        desktop.connect_with(&desktop.core.identity.fingerprint(), Some(phone::LEGACY_SUBPROTOCOL)).await.unwrap();
+    hello(&mut older, Credential::Token(token)).await;
+    let Some(Body::Welcome(_)) = receive(&mut older).await else { panic!("expected Welcome") };
+    let fitted = show_profile(&mut older).await;
+    assert_eq!(slots(&fitted), [("b_capture".into(), 0), ("b_rocket".into(), 1), ("b_media".into(), 3)]);
+    assert!(press(&mut older, 1, "b_capture").await.ok);
 }
 
 #[tokio::test]

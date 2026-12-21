@@ -56,6 +56,7 @@ impl Paths {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Shown {
     pub profile: proto::Profile,
+    pub grid: proto::GridSize,
     pub images: HashMap<String, Bytes>,
 }
 
@@ -275,16 +276,18 @@ impl Core {
     fn publish(&self, state: &State) {
         let profile = state.config.profile_for_app(state.front_app.as_deref());
         let mut images = HashMap::new();
+        let grid = state.config.grid;
         let shown = Shown {
             profile: proto::Profile {
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 pages: self.pages(&profile.pages, &mut images),
             },
+            grid: proto::GridSize { columns: grid.columns.into(), rows: grid.rows.into() },
             images,
         };
         self.shown.send_if_modified(|current| {
-            let changed = current.profile != shown.profile;
+            let changed = current.profile != shown.profile || current.grid != shown.grid;
             if changed {
                 *current = Arc::new(shown);
             }

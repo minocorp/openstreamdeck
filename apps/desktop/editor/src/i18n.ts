@@ -112,6 +112,12 @@ const en = {
   useAppIcon: "Use App Icon",
   chooseFile: "Choose Image…",
   emptyPage: "Empty page",
+  grid: "Grid",
+  columns: "Columns",
+  rows: "Rows",
+  gridPresets: { small: "Small", standard: "Standard", portrait: "Portrait", large: "Large" },
+  gridHint: "Phones lay every page out on this grid. An iPhone turns to match its shape.",
+  movedKeys: (count: number) => (count === 1 ? "1 key didn’t fit, so it moved to a free cell." : count + " keys didn’t fit, so they moved to free cells."),
 };
 
 export type Strings = typeof en;
@@ -230,6 +236,12 @@ const ko: Strings = {
   useAppIcon: "앱 아이콘 쓰기",
   chooseFile: "그림 고르기…",
   emptyPage: "빈 페이지",
+  grid: "배치",
+  columns: "열",
+  rows: "행",
+  gridPresets: { small: "작게", standard: "기본", portrait: "세로", large: "크게" },
+  gridHint: "폰은 모든 페이지를 이 배치 그대로 보여 줘요. 아이폰은 모양에 맞춰 가로나 세로로 돌아가요.",
+  movedKeys: (count) => count + "개 버튼이 칸 밖으로 나가서 빈칸으로 옮겼어요.",
 };
 
 export const lang: "en" | "ko" = navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en";

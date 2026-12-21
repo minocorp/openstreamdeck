@@ -35,11 +35,36 @@ public final class DeckSession {
         public let pages: [DeckPage]
     }
 
+    /// The grid every page is laid out on. A button's slot counts its cells in reading order.
+    public struct Grid: Equatable, Sendable {
+        public static let standard = Grid(columns: 5, rows: 3)
+        static let sides = 1...16
+
+        public let columns: Int
+        public let rows: Int
+
+        public init(columns: Int, rows: Int) {
+            self.columns = columns
+            self.rows = rows
+        }
+
+        init(_ size: DeckGridSize?) {
+            guard let size, Self.sides.contains(Int(size.columns)), Self.sides.contains(Int(size.rows)) else {
+                self = .standard
+                return
+            }
+            self.init(columns: Int(size.columns), rows: Int(size.rows))
+        }
+
+        public var cells: Int { columns * rows }
+    }
+
     public static let slowPress = Duration.milliseconds(300)
 
     public let computer: Computer
     public private(set) var state = State.connecting
     public private(set) var profile: DeckProfile?
+    public private(set) var grid = Grid.standard
     public private(set) var images: [String: CGImage] = [:]
     public private(set) var statuses: [String: PressStatus] = [:]
     public private(set) var folderPath: [String] = []
@@ -216,6 +241,7 @@ public final class DeckSession {
         guard !Task.isCancelled else { return }
         images.merge(decoded) { _, new in new }
         let previous = profile?.id
+        grid = Grid(message.hasGrid ? message.grid : nil)
         profile = message.profile
         if previous == message.profile.id {
             folderPath = Array(folderPath.prefix(levels.count - 1))
