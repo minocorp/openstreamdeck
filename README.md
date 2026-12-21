@@ -13,6 +13,8 @@ OpenStreamDeck collects no data. See the [privacy policy](PRIVACY.md).
 
 Buttons can press a hotkey, open an app, file or URL, type text, send a media key, run a Shortcut or a shell command, or open a folder of more buttons. Profiles can switch with the app in front.
 
+Every page shares one grid of 2 to 8 keys a side, and an iPhone turns to fit its shape. App icons, and photos if you like, cover the whole key. Phones on an older version get the first 5 × 3 keys until they update.
+
 ## Build
 
 You need macOS, Xcode and [mise](https://mise.jdx.dev).
