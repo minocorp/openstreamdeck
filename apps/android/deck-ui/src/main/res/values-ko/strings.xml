@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="deck_ui_button">버튼</string>
+    <string name="deck_ui_opens_folder">폴더 열기</string>
+    <string name="deck_ui_running">실행 중</string>
+    <string name="deck_ui_done">완료</string>
+    <string name="deck_ui_failed">실패</string>
+    <string name="deck_ui_failed_with_message">실패, %1$s</string>
+    <string name="deck_ui_connected">연결됨</string>
+    <string name="deck_ui_connecting">연결하는 중</string>
+    <string name="deck_ui_not_connected">연결 안 됨</string>
+</resources>
