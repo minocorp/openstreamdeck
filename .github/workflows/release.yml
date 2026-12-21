@@ -1,7 +1,7 @@
 name: Release
 
-# A v* tag releases the desktop app. Running it by hand from main is a dry run: it signs and notarizes,
-# then keeps the disk image and appcast as a workflow artifact instead of publishing them.
+# A v* tag releases the desktop apps (macOS and Windows). Running it by hand from main is a dry run: it builds,
+# signs and notarizes, then keeps the installers and update feeds as workflow artifacts instead of publishing them.
 on:
   push:
     tags: ["v*"]
@@ -19,10 +19,12 @@ env:
   PUBLISH: ${{ github.event_name == 'push' }}
 
 jobs:
-  desktop:
+  macos:
     runs-on: macos-26
     timeout-minutes: 180
     environment: release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -33,6 +35,7 @@ jobs:
           workspaces: apps/desktop
 
       - name: read the version, which a tag must match
+        id: version
         working-directory: apps/desktop
         run: |
           pkgid=$(cargo pkgid)
@@ -41,6 +44,7 @@ jobs:
             echo "::error::$GITHUB_REF_NAME does not match version $version in apps/desktop/Cargo.toml"
             exit 1
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "DMG=apps/desktop/target/OpenStreamDeck-$version.dmg" >> "$GITHUB_ENV"
 
@@ -116,28 +120,161 @@ jobs:
           cp "$feed/appcast.xml" apps/desktop/target/appcast.xml
           grep -q "<sparkle:version>$VERSION</sparkle:version>" apps/desktop/target/appcast.xml
 
-      - name: keep the dry run
-        if: env.PUBLISH != 'true'
+      - name: upload macOS release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: OpenStreamDeck-${{ env.VERSION }}
+          name: release-macos
           path: |
             ${{ env.DMG }}
             apps/desktop/target/appcast.xml
           if-no-files-found: error
           retention-days: 7
 
-      # The release stays a draft until every file is up, so releases/latest always has a complete appcast.
-      - name: publish the release
-        if: env.PUBLISH == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "OpenStreamDeck $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$DMG" apps/desktop/target/appcast.xml
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-
       - name: remove the signing keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: rust node pnpm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop
+          key: windows-${{ matrix.arch }}
+
+      - name: read the version, which a tag must match
+        shell: pwsh
+        working-directory: apps/desktop
+        run: |
+          $pkgid = (cargo pkgid)
+          $version = ($pkgid -split '[#@]')[-1].Trim()
+          if ($env:PUBLISH -eq "true" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Error "$env:GITHUB_REF_NAME does not match version $version in apps/desktop/Cargo.toml"
+            exit 1
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: build the editor and Windows executable
+        shell: pwsh
+        run: |
+          mise run desktop:editor
+          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }} -SkipInstaller
+
+      - name: sign the Windows executable if a certificate is configured
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE) {
+            Write-Host "No WINDOWS_CERTIFICATE configured; skipping Authenticode signing."
+            exit 0
+          }
+          $target = if ("${{ matrix.arch }}" -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+          $exe = "apps/desktop/target/$target/release/openstreamdeck.exe"
+          $pfx = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          try {
+            & $signtool sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $signtool verify /pa $exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: build and optionally sign the Windows installer
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }}
+          $setup = "apps/desktop/target/OpenStreamDeck-$env:VERSION-${{ matrix.arch }}-setup.exe"
+          if ($env:WINDOWS_CERTIFICATE) {
+            $pfx = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            try {
+              & $signtool sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setup
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              & $signtool verify /pa $setup
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: upload Windows installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: apps/desktop/target/OpenStreamDeck-${{ env.VERSION }}-${{ matrix.arch }}-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: node
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: sign the Windows update manifest
+        env:
+          VERSION: ${{ needs.macos.outputs.version }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | node apps/desktop/scripts/win-update-manifest.mjs \
+            "$VERSION" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/" \
+            dist/windows-update.json \
+            "x64=dist/OpenStreamDeck-$VERSION-x64-setup.exe" \
+            "arm64=dist/OpenStreamDeck-$VERSION-arm64-setup.exe"
+
+      - name: keep the dry run
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenStreamDeck-${{ needs.macos.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      # The release stays a draft until every file is up, so releases/latest always has complete update feeds.
+      - name: publish the release
+        if: env.PUBLISH == 'true'
+        env:
+          VERSION: ${{ needs.macos.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body \
+            > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "OpenStreamDeck $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/*
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
