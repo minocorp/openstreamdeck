@@ -22,6 +22,7 @@ use axum_server::{
 };
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
+#[cfg(unix)]
 use socket2::SockRef;
 use tokio::{
     net::TcpStream,
@@ -45,6 +46,7 @@ const MAX_MESSAGE: usize = 64 * 1024;
 /// Largest TCP segment sent to phones. A phone on Tailscale gets 1280-byte packets at most, and some of
 /// those paths drop even full-size ones. iOS offers a post-quantum key share, which makes the first TLS
 /// reply about 1.9 KB; at full size, its first packet never arrives and the phone gives up.
+#[cfg(unix)]
 const MAX_SEGMENT: u32 = 1160;
 
 pub async fn serve(core: Arc<Core>, listener: TcpListener) -> std::io::Result<()> {
@@ -67,6 +69,7 @@ impl<S> Accept<TcpStream, S> for SmallSegments {
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         // The system refuses a size above the one it already chose, so a smaller path keeps its own.
+        #[cfg(unix)]
         if let Err(error) = SockRef::from(&stream).set_tcp_mss(MAX_SEGMENT) {
             tracing::debug!("kept the default segment size: {error}");
         }
@@ -216,6 +219,7 @@ fn encode(body: Body) -> Message {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn accepted_connections_send_small_segments() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
