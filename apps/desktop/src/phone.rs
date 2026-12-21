@@ -34,7 +34,11 @@ use crate::{
     proto::{self, desktop_message::Body, phone_message},
 };
 
-pub const SUBPROTOCOL: &str = "deck.v1";
+pub const SUBPROTOCOL: &str = "deck.v2";
+/// Phones from before grids could be chosen. They see the first 5x3 cells of every page.
+pub const LEGACY_SUBPROTOCOL: &str = "deck.v1";
+const LEGACY_COLUMNS: u32 = 5;
+const LEGACY_ROWS: u32 = 3;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MESSAGE: usize = 64 * 1024;
@@ -71,16 +75,17 @@ impl<S> Accept<TcpStream, S> for SmallSegments {
 }
 
 async fn upgrade(State(core): State<Arc<Core>>, upgrade: WebSocketUpgrade) -> Response {
-    let upgrade = upgrade.protocols([SUBPROTOCOL]);
+    let upgrade = upgrade.protocols([SUBPROTOCOL, LEGACY_SUBPROTOCOL]);
     // A phone of another version gets a WebSocket that picks no protocol, which is how it learns to ask for an
     // update; a refused upgrade would look to it like a network failure.
-    if upgrade.selected_protocol().is_none() {
+    let Some(selected) = upgrade.selected_protocol() else {
         return upgrade.on_upgrade(|_| async {});
-    }
-    upgrade.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| connection(core, socket))
+    };
+    let legacy = selected == LEGACY_SUBPROTOCOL;
+    upgrade.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| connection(core, socket, legacy))
 }
 
-async fn connection(core: Arc<Core>, mut socket: WebSocket) {
+async fn connection(core: Arc<Core>, mut socket: WebSocket, legacy: bool) {
     let Ok(Some(hello)) = timeout(HELLO_TIMEOUT, receive_hello(&mut socket)).await else {
         return;
     };
@@ -88,7 +93,7 @@ async fn connection(core: Arc<Core>, mut socket: WebSocket) {
         Ok((device, issued_token)) => {
             let welcome = proto::Welcome { desktop_name: core.desktop_name.clone(), issued_token };
             if socket.send(encode(Body::Welcome(welcome))).await.is_ok() {
-                session(core, socket, device.id).await;
+                session(core, socket, device.id, legacy).await;
             }
         }
         Err(reason) => {
@@ -114,7 +119,7 @@ async fn receive_hello(socket: &mut WebSocket) -> Option<proto::Hello> {
     None
 }
 
-async fn session(core: Arc<Core>, socket: WebSocket, device_id: String) {
+async fn session(core: Arc<Core>, socket: WebSocket, device_id: String, legacy: bool) {
     let guard = core.open_session(device_id);
     let closed = guard.session.closed.clone();
     let (mut sink, mut stream) = socket.split();
@@ -132,7 +137,7 @@ async fn session(core: Arc<Core>, socket: WebSocket, device_id: String) {
                     break;
                 }
                 let current = shown.borrow_and_update().clone();
-                Body::ShowProfile(show_profile(&current, &mut sent))
+                Body::ShowProfile(show_profile(&current, &mut sent, legacy))
             }
             Some(result) = finished.recv() => Body::PressResult(result),
             incoming = stream.next() => {
@@ -165,14 +170,42 @@ async fn session(core: Arc<Core>, socket: WebSocket, device_id: String) {
     let _ = sink.send(Message::Close(None)).await;
 }
 
-fn show_profile(shown: &Shown, sent: &mut HashSet<String>) -> proto::ShowProfile {
+fn show_profile(shown: &Shown, sent: &mut HashSet<String>, legacy: bool) -> proto::ShowProfile {
     let images = shown
         .images
         .iter()
         .filter(|(id, _)| sent.insert((*id).clone()))
-        .map(|(id, png)| (id.clone(), png.clone()))
+        .map(|(id, image)| (id.clone(), image.clone()))
         .collect();
-    proto::ShowProfile { profile: Some(shown.profile.clone()), images }
+    let profile = if legacy { legacy_profile(&shown.profile, shown.grid.columns) } else { shown.profile.clone() };
+    proto::ShowProfile { profile: Some(profile), images, grid: Some(shown.grid) }
+}
+
+/// The keys a deck.v1 phone can place: those in the first 5x3 cells, numbered on its 5x3 grid.
+fn legacy_profile(profile: &proto::Profile, columns: u32) -> proto::Profile {
+    fn fit(pages: &[proto::Page], columns: u32) -> Vec<proto::Page> {
+        pages
+            .iter()
+            .map(|page| proto::Page {
+                buttons: page
+                    .buttons
+                    .iter()
+                    .filter_map(|button| {
+                        let (row, column) = (button.slot / columns, button.slot % columns);
+                        (row < LEGACY_ROWS && column < LEGACY_COLUMNS).then(|| proto::Button {
+                            slot: row * LEGACY_COLUMNS + column,
+                            folder: button
+                                .folder
+                                .as_ref()
+                                .map(|folder| proto::Folder { pages: fit(&folder.pages, columns) }),
+                            ..button.clone()
+                        })
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+    proto::Profile { pages: fit(&profile.pages, columns.max(1)), ..profile.clone() }
 }
 
 fn encode(body: Body) -> Message {
@@ -190,5 +223,29 @@ mod tests {
         let (accepted, _client) = tokio::join!(listener.accept(), TcpStream::connect(address));
         let (stream, ()) = SmallSegments.accept(accepted.unwrap().0, ()).await.unwrap();
         assert!(SockRef::from(&stream).tcp_mss().unwrap() <= MAX_SEGMENT);
+    }
+
+    #[test]
+    fn legacy_phones_get_the_first_five_by_three_cells() {
+        let key = |id: &str, slot: u32| proto::Button { id: id.into(), slot, ..Default::default() };
+        let folder = proto::Button {
+            folder: Some(proto::Folder { pages: vec![proto::Page { buttons: vec![key("inner", 9), key("far", 7)] }] }),
+            ..key("folder", 10)
+        };
+        // An 8x4 grid: slot 9 is row 1 column 1, slot 7 is past column 5, slot 24 is the fourth row.
+        let profile = proto::Profile {
+            pages: vec![proto::Page {
+                buttons: vec![key("a", 0), key("b", 4), key("c", 5), key("d", 9), folder, key("e", 24)],
+            }],
+            ..Default::default()
+        };
+        let legacy = legacy_profile(&profile, 8);
+        let buttons = &legacy.pages[0].buttons;
+        let placed: Vec<(&str, u32)> = buttons.iter().map(|button| (button.id.as_str(), button.slot)).collect();
+        assert_eq!(placed, [("a", 0), ("b", 4), ("d", 6), ("folder", 7)]);
+        let inner: Vec<&str> =
+            buttons[3].folder.as_ref().unwrap().pages[0].buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(inner, ["inner"]);
+        assert_eq!(buttons[3].folder.as_ref().unwrap().pages[0].buttons[0].slot, 6);
     }
 }

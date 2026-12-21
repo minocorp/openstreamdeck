@@ -18,7 +18,7 @@ export function TitleField({ className, ...props }: ComponentProps<typeof Input>
 
 export function Section({ title, accessory, children }: { title: string; accessory?: ReactNode; children: ReactNode }) {
   return (
-    <section className="grid gap-2">
+    <section className="grid grid-cols-1 gap-2">
       <div className="flex min-h-5 items-center justify-between">
         <h3 className="text-sm font-semibold text-muted-foreground">{title}</h3>
         {accessory}

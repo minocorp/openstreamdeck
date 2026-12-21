@@ -22,7 +22,7 @@ use crate::{
     devices::{Device, Devices, Pairing},
     i18n::Lang,
     identity::Identity,
-    images::{Renderer, Source},
+    images::{Image, Renderer, Source},
     os::Os,
     proto::{self, hello::Credential, rejected::Reason},
 };
@@ -56,6 +56,7 @@ impl Paths {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Shown {
     pub profile: proto::Profile,
+    pub grid: proto::GridSize,
     pub images: HashMap<String, Bytes>,
 }
 
@@ -184,8 +185,8 @@ impl Core {
         previews
     }
 
-    pub fn png(&self, image_id: &str) -> Option<Bytes> {
-        self.renderer.png(image_id)
+    pub fn image(&self, image_id: &str) -> Option<Image> {
+        self.renderer.find(image_id)
     }
 
     pub fn start_pairing(&self, port: u16) -> PairingInfo {
@@ -275,16 +276,18 @@ impl Core {
     fn publish(&self, state: &State) {
         let profile = state.config.profile_for_app(state.front_app.as_deref());
         let mut images = HashMap::new();
+        let grid = state.config.grid;
         let shown = Shown {
             profile: proto::Profile {
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 pages: self.pages(&profile.pages, &mut images),
             },
+            grid: proto::GridSize { columns: grid.columns.into(), rows: grid.rows.into() },
             images,
         };
         self.shown.send_if_modified(|current| {
-            let changed = current.profile != shown.profile;
+            let changed = current.profile != shown.profile || current.grid != shown.grid;
             if changed {
                 *current = Arc::new(shown);
             }
@@ -302,13 +305,15 @@ impl Core {
     }
 
     fn button(&self, button: &config::Button, images: &mut HashMap<String, Bytes>) -> proto::Button {
-        let image = Source::of(button, &self.paths.root).and_then(|source| self.renderer.image(&source));
+        let source = Source::of(button, &self.paths.root);
+        let image = source.as_ref().and_then(|source| self.renderer.image(source));
         proto::Button {
             id: button.id.clone(),
             title: button.title.clone(),
+            image_fills: image.is_some() && source.is_some_and(|source| source.covers()),
             image_id: image
                 .map(|image| {
-                    images.insert(image.id.clone(), image.png);
+                    images.insert(image.id.clone(), image.data);
                     image.id
                 })
                 .unwrap_or_default(),
@@ -373,13 +378,14 @@ pub fn local_addresses() -> Vec<Ipv4Addr> {
     addresses
 }
 
-pub fn store_image(root: &Path, bytes: &[u8]) -> anyhow::Result<String> {
-    let png = crate::images::normalize(bytes)?;
+/// Keeps an uploaded picture under images/ and says whether it is opaque, which makes it cover its key by default.
+pub fn store_image(root: &Path, bytes: &[u8]) -> anyhow::Result<(String, bool)> {
+    let (png, opaque) = crate::images::normalize(bytes)?;
     let name = format!("{}.png", crate::images::content_id(&png));
     let relative = format!("images/{name}");
     let path = root.join(&relative);
     if !path.exists() {
         config::write_atomically(&path, &png)?;
     }
-    Ok(relative)
+    Ok((relative, opaque))
 }

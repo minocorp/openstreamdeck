@@ -24,6 +24,7 @@ import {
   profileOf,
   removeButton,
   removePage,
+  resizeGrid,
   type Direction,
   type Place,
 } from "./model";
@@ -208,7 +209,7 @@ export function App() {
       if (command || event.altKey) return;
       const direction = ARROWS[event.key];
       if (direction && onDeck(event.target)) {
-        const next = selected ? neighbor(pages, selected, direction) : pages.flatMap((page) => page.buttons)[0]?.id;
+        const next = selected && config ? neighbor(pages, config.grid, selected, direction) : pages.flatMap((page) => page.buttons)[0]?.id;
         event.preventDefault();
         if (next) select(next);
         return;
@@ -333,6 +334,7 @@ export function App() {
           trail={trail}
           inFolder={place.folders.length > 0}
           pages={pages}
+          grid={config.grid}
           previews={previews}
           selected={button ? button.id : null}
           canPaste={canPaste}
@@ -362,6 +364,15 @@ export function App() {
           onAddPage={() => change((base) => addPage(base, place))}
           onRemovePage={(page) => change((base) => removePage(base, place, page))}
           onMove={(id, target) => change((base) => moveButton(base, place, id, target))}
+          onGrid={(grid) => {
+            let moved = 0;
+            change((base) => {
+              const resized = resizeGrid(base, grid);
+              moved = resized.moved;
+              return resized.config;
+            });
+            return moved;
+          }}
           onError={setError}
         />
       </main>

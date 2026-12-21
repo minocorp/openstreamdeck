@@ -96,6 +96,8 @@ pub struct Picked {
 #[ts(export)]
 pub struct Uploaded {
     pub path: String,
+    /// Opaque pictures are photos, which cover their key; ones with transparent parts are icons.
+    pub opaque: bool,
 }
 
 #[derive(Serialize, TS)]
@@ -210,10 +212,10 @@ async fn builtin_icons() -> Response {
 }
 
 async fn image(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
-    match editor.core.png(&id) {
-        Some(png) => (
-            [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")],
-            png,
+    match editor.core.image(&id) {
+        Some(image) => (
+            [(header::CONTENT_TYPE, image.media_type), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")],
+            image.data,
         )
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -222,7 +224,7 @@ async fn image(State(editor): State<Editor>, Path(id): Path<String>) -> Response
 
 async fn upload(State(editor): State<Editor>, body: Bytes) -> Response {
     blocking(move || match app::store_image(&editor.core.paths.root, &body) {
-        Ok(path) => Json(Uploaded { path }).into_response(),
+        Ok((path, opaque)) => Json(Uploaded { path, opaque }).into_response(),
         Err(error) => problem(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
     })
     .await

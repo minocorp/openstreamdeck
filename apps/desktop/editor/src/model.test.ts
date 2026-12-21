@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Config } from "./generated/Config";
 import {
-  PAGE_SIZE,
   addButton,
   addPage,
   addProfile,
@@ -20,6 +19,7 @@ import {
   removeButton,
   removePage,
   removeProfile,
+  resizeGrid,
   updateButton,
   type Place,
 } from "./model";
@@ -27,6 +27,7 @@ import {
 function sample(): Config {
   return {
     version: 1,
+    grid: { columns: 5, rows: 3 },
     default_profile_id: "p1",
     profiles: [
       {
@@ -75,7 +76,8 @@ describe("model", () => {
     expect(findButton(added.config, added.id)).toEqual({ id: added.id, slot: 12, title: "Copy", action: { type: "hotkey", keys: "cmd+c" } });
     expect(cells(added.config)).toEqual(["a@0", "b@1", "f@7", added.id + "@12"]);
     expect(addButton(config, root, { page: 0, slot: 1 })).toBeNull();
-    expect(addButton(config, root, { page: 0, slot: PAGE_SIZE })).toBeNull();
+    expect(addButton(config, root, { page: 0, slot: 15 })).toBeNull();
+    expect(addButton({ ...config, grid: { columns: 8, rows: 4 } }, root, { page: 0, slot: 31 })).not.toBeNull();
     expect(addButton(config, folder, { page: 0, slot: 0 })).toBeNull();
   });
 
@@ -110,7 +112,7 @@ describe("model", () => {
     const pasted = insertCopy(config, root, findButton(config, "a")!, { page: 0, slot: 0 })!;
     expect(findButton(pasted.config, pasted.id)?.slot).toBe(2);
     let full = sample();
-    for (let slot = 2; slot < PAGE_SIZE; slot += 1) if (slot !== 7) full = addButton(full, root, { page: 0, slot })!.config;
+    for (let slot = 2; slot < 15; slot += 1) if (slot !== 7) full = addButton(full, root, { page: 0, slot })!.config;
     full = addButton(full, root, { page: 1, slot: 0 })!.config;
     const overflow = duplicateButton(full, "a")!;
     expect(locateButton(overflow.config, overflow.id)?.cell).toEqual({ page: 1, slot: 1 });
@@ -119,11 +121,43 @@ describe("model", () => {
   test("walks keys with the arrow keys", () => {
     const config = sample();
     const pages = pagesAt(config, root)!;
-    expect(neighbor(pages, "a", "right")).toBe("b");
-    expect(neighbor(pages, "b", "left")).toBe("a");
-    expect(neighbor(pages, "a", "left")).toBeUndefined();
-    expect(neighbor(pages, "b", "down")).toBe("f");
-    expect(neighbor(pages, "f", "up")).toBe("b");
+    expect(neighbor(pages, config.grid, "a", "right")).toBe("b");
+    expect(neighbor(pages, config.grid, "b", "left")).toBe("a");
+    expect(neighbor(pages, config.grid, "a", "left")).toBeUndefined();
+    expect(neighbor(pages, config.grid, "b", "down")).toBe("f");
+    expect(neighbor(pages, config.grid, "f", "up")).toBe("b");
+    // On a 3x5 grid, slot 7 is row 2 under b.
+    expect(neighbor(pages, { columns: 3, rows: 5 }, "a", "down")).toBe("f");
+  });
+
+  test("keeps rows and columns when the grid grows", () => {
+    const { config, moved } = resizeGrid(sample(), { columns: 8, rows: 4 });
+    expect(config.grid).toEqual({ columns: 8, rows: 4 });
+    expect(moved).toBe(0);
+    // f was row 1, column 2 on five columns; on eight it is slot 10.
+    expect(cells(config)).toEqual(["a@0", "b@1", "f@10"]);
+    expect(cells(config, folder)).toEqual(["c@1"]);
+    expect(resizeGrid(config, { columns: 5, rows: 3 }).config).toEqual(sample());
+  });
+
+  test("moves keys that no longer fit instead of dropping them", () => {
+    let config = sample();
+    const ids: string[] = [];
+    for (const slot of [5, 6, 14]) {
+      const added = addButton(config, root, { page: 0, slot }, { title: "K" })!;
+      config = added.config;
+      ids.push(added.id);
+    }
+    const [k5, k6, k14] = ids;
+    const { config: small, moved } = resizeGrid(config, { columns: 2, rows: 2 });
+    // Columns 0 and 1 of rows 0 and 1 stay put; f and the corner key fall outside and take the next free cells.
+    expect(moved).toBe(2);
+    expect(cells(small)).toEqual(["a@0", "b@1", k5 + "@2", k6 + "@3"]);
+    expect(cells(small, root, 1)).toEqual(["f@0", k14 + "@1"]);
+    expect(cells(small, folder)).toEqual(["c@1"]);
+    expect(allIds(small)).toEqual(allIds(config));
+    const onePage = { ...config, profiles: config.profiles.map((profile) => ({ ...profile, pages: profile.pages.slice(0, 1) })) };
+    expect(pagesAt(resizeGrid(onePage, { columns: 2, rows: 2 }).config, root)).toHaveLength(2);
   });
 
   test("finds the key an undo touched", () => {

@@ -11,7 +11,6 @@ use crate::{icons, keys::Hotkey};
 
 pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 33250;
-pub const PAGE_SIZE: usize = 15;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -20,8 +19,34 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub port: Option<u16>,
+    #[serde(default)]
+    pub grid: Grid,
     pub default_profile_id: String,
     pub profiles: Vec<Profile>,
+}
+
+/// The cells of every page, folders included. Configs from before grids were chosen use the default 5x3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Grid {
+    #[ts(type = "number")]
+    pub columns: u8,
+    #[ts(type = "number")]
+    pub rows: u8,
+}
+
+impl Grid {
+    pub const SIDES: std::ops::RangeInclusive<u8> = 2..=8;
+
+    pub fn cells(self) -> usize {
+        usize::from(self.columns) * usize::from(self.rows)
+    }
+}
+
+impl Default for Grid {
+    fn default() -> Grid {
+        Grid { columns: 5, rows: 3 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -80,10 +105,20 @@ pub struct Folder {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum Icon {
-    Builtin { name: String },
+    Builtin {
+        name: String,
+    },
     AppIcon,
-    Emoji { value: String },
-    Image { path: String },
+    Emoji {
+        value: String,
+    },
+    Image {
+        path: String,
+        /// Covers the whole key instead of sitting on it as an icon.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        fill: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -155,6 +190,8 @@ impl<'de> Deserialize<'de> for Color {
 pub enum Invalid {
     #[error("unsupported config version {0}")]
     Version(u32),
+    #[error("the grid needs 2 to 8 columns and rows, not {0}x{1}")]
+    Grid(u8, u8),
     #[error("there are no profiles")]
     NoProfiles,
     #[error("an id is empty")]
@@ -182,6 +219,7 @@ impl Config {
         Config {
             version: VERSION,
             port: None,
+            grid: Grid::default(),
             default_profile_id: "default".into(),
             profiles: vec![Profile {
                 id: "default".into(),
@@ -262,6 +300,9 @@ impl Config {
         if self.version != VERSION {
             return Err(Invalid::Version(self.version));
         }
+        if !Grid::SIDES.contains(&self.grid.columns) || !Grid::SIDES.contains(&self.grid.rows) {
+            return Err(Invalid::Grid(self.grid.columns, self.grid.rows));
+        }
         if self.profiles.is_empty() {
             return Err(Invalid::NoProfiles);
         }
@@ -269,7 +310,7 @@ impl Config {
         let mut button_ids = HashSet::new();
         for profile in &self.profiles {
             claim(&mut profile_ids, &profile.id)?;
-            validate_pages(&profile.pages, &profile.name, 0, &mut button_ids)?;
+            validate_pages(&profile.pages, &profile.name, 0, self.grid.cells(), &mut button_ids)?;
         }
         if !profile_ids.contains(self.default_profile_id.as_str()) {
             return Err(Invalid::MissingDefault(self.default_profile_id.clone()));
@@ -292,6 +333,7 @@ fn validate_pages<'a>(
     pages: &'a [Page],
     owner: &str,
     first_slot: u8,
+    cells: usize,
     ids: &mut HashSet<&'a str>,
 ) -> Result<(), Invalid> {
     if pages.is_empty() {
@@ -301,7 +343,7 @@ fn validate_pages<'a>(
         let mut slots = HashSet::new();
         for button in &page.buttons {
             claim(ids, &button.id)?;
-            if usize::from(button.slot) >= PAGE_SIZE || button.slot < first_slot {
+            if usize::from(button.slot) >= cells || button.slot < first_slot {
                 return Err(Invalid::SlotOutOfRange(button.id.clone()));
             }
             if !slots.insert(button.slot) {
@@ -309,7 +351,7 @@ fn validate_pages<'a>(
             }
             validate_button(button)?;
             if let Some(folder) = &button.folder {
-                validate_pages(&folder.pages, &button.id, 1, ids)?;
+                validate_pages(&folder.pages, &button.id, 1, cells, ids)?;
             }
         }
     }
@@ -442,6 +484,34 @@ mod tests {
         let mut config = sample();
         config.profiles[0].pages[0].buttons[0].icon = Some(Icon::Builtin { name: "nope".into() });
         assert_eq!(config.validate(), Err(Invalid::UnknownIcon("b_capture".into())));
+    }
+
+    #[test]
+    fn lays_pages_out_on_the_chosen_grid() {
+        let mut config = sample();
+        assert_eq!(config.grid, Grid { columns: 5, rows: 3 });
+        assert!(serde_json::to_string(&config).unwrap().contains(r#""grid":{"columns":5,"rows":3}"#));
+
+        config.profiles[0].pages[0].buttons[1].slot = 15;
+        assert_eq!(config.validate(), Err(Invalid::SlotOutOfRange("b_figma".into())));
+        config.grid = Grid { columns: 8, rows: 4 };
+        assert_eq!(config.validate(), Ok(()));
+        config.profiles[0].pages[0].buttons[1].slot = 32;
+        assert_eq!(config.validate(), Err(Invalid::SlotOutOfRange("b_figma".into())));
+
+        for (columns, rows) in [(1, 3), (5, 9), (0, 0)] {
+            config.grid = Grid { columns, rows };
+            assert_eq!(config.validate(), Err(Invalid::Grid(columns, rows)));
+        }
+    }
+
+    #[test]
+    fn pictures_cover_the_key_only_when_asked() {
+        let icon: Icon = serde_json::from_str(r#"{ "type": "image", "path": "images/a.png" }"#).unwrap();
+        assert_eq!(icon, Icon::Image { path: "images/a.png".into(), fill: false });
+        assert_eq!(serde_json::to_string(&icon).unwrap(), r#"{"type":"image","path":"images/a.png"}"#);
+        let cover = Icon::Image { path: "images/a.png".into(), fill: true };
+        assert_eq!(serde_json::to_string(&cover).unwrap(), r#"{"type":"image","path":"images/a.png","fill":true}"#);
     }
 
     #[test]

@@ -92,15 +92,15 @@ struct Editor {
         let config = """
         {"version": 1, \(port) "default_profile_id": "\(defaultProfile)", "profiles": [
           {"id": "p_main", "name": "Main", "pages": [{"buttons": [
-            {"id": "b_quick", "title": "\(title)", "icon": {"type": "builtin", "name": "rocket"}, "action": {"type": "shell", "command": "true"}},
-            {"id": "b_slow", "title": "Slow", "background_color": "#1E6EF4", "action": {"type": "shell", "command": "sleep 2"}},
-            {"id": "b_fail", "title": "Fail", "background_color": "#E9152D", "action": {"type": "shell", "command": "echo broken >&2; exit 3"}},
-            {"id": "b_tools", "title": "Tools", "icon": {"type": "builtin", "name": "wrench"}, "folder": {"pages": [{"buttons": [
-              {"id": "b_inner", "title": "Inner", "action": {"type": "shell", "command": "true"}}
+            {"id": "b_quick", "slot": 0, "title": "\(title)", "icon": {"type": "builtin", "name": "rocket"}, "action": {"type": "shell", "command": "true"}},
+            {"id": "b_slow", "slot": 1, "title": "Slow", "background_color": "#1E6EF4", "action": {"type": "shell", "command": "sleep 2"}},
+            {"id": "b_fail", "slot": 2, "title": "Fail", "background_color": "#E9152D", "action": {"type": "shell", "command": "echo broken >&2; exit 3"}},
+            {"id": "b_tools", "slot": 3, "title": "Tools", "icon": {"type": "builtin", "name": "wrench"}, "folder": {"pages": [{"buttons": [
+              {"id": "b_inner", "slot": 1, "title": "Inner", "action": {"type": "shell", "command": "true"}}
             ]}]}}
           ]}]},
           {"id": "p_other", "name": "Other", "pages": [{"buttons": [
-            {"id": "b_lonely", "title": "Lonely", "action": {"type": "shell", "command": "true"}}
+            {"id": "b_lonely", "slot": 0, "title": "Lonely", "action": {"type": "shell", "command": "true"}}
           ]}]}
         ]}
         """

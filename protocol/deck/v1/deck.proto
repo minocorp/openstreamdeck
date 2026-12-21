@@ -46,7 +46,15 @@ message Rejected {
 
 message ShowProfile {
   Profile profile = 1;
+  // PNG or JPEG, by image_id. Each image is sent once per connection.
   map<string, bytes> images = 2;
+  // The grid every page is laid out on, folders included.
+  GridSize grid = 3;
+}
+
+message GridSize {
+  uint32 columns = 1;
+  uint32 rows = 2;
 }
 
 message Profile {
@@ -65,8 +73,11 @@ message Button {
   string image_id = 3;
   optional uint32 background_color = 4;
   Folder folder = 5;
-  // Cell on the 5x3 grid, counted from 0 in reading order. In a folder, cell 0 holds the back key.
+  // Cell on the grid, counted from 0 in reading order. In a folder, cell 0 holds the back key.
+  // A phone that asks for deck.v1 always gets the 5x3 grid.
   uint32 slot = 6;
+  // The image covers the whole key, cut to its shape, instead of sitting on it as an icon.
+  bool image_fills = 7;
 }
 
 message Folder {

@@ -1,10 +1,15 @@
 import type { Button } from "./generated/Button";
 import type { Config } from "./generated/Config";
+import type { Grid } from "./generated/Grid";
 import type { Page } from "./generated/Page";
 import type { Profile } from "./generated/Profile";
 
-export const PAGE_SIZE = 15;
-export const COLUMNS = 5;
+// Columns and rows a grid can have, as Grid::SIDES in config.rs.
+export const GRID_SIDES = [2, 3, 4, 5, 6, 7, 8];
+
+export function cellCount(grid: Grid): number {
+  return grid.columns * grid.rows;
+}
 
 export type Place = { profileId: string; folders: string[] };
 export type Cell = { page: number; slot: number };
@@ -142,10 +147,10 @@ export function updateProfile(config: Config, id: string, update: (profile: Prof
 }
 
 // Puts a key in the first free cell from `start` on, then anywhere, then on a new page.
-function put(pages: Page[], button: Button, first: number, start: Cell = { page: 0, slot: first }): { pages: Page[]; cell: Cell } {
+function put(pages: Page[], button: Button, first: number, size: number, start: Cell = { page: 0, slot: first }): { pages: Page[]; cell: Cell } {
   const cells: Cell[] = [];
-  for (let slot = Math.max(start.slot, first); slot < PAGE_SIZE; slot++) cells.push({ page: start.page, slot });
-  for (const page of pages.keys()) for (let slot = first; slot < PAGE_SIZE; slot++) cells.push({ page, slot });
+  for (let slot = Math.max(start.slot, first); slot < size; slot++) cells.push({ page: start.page, slot });
+  for (const page of pages.keys()) for (let slot = first; slot < size; slot++) cells.push({ page, slot });
   const cell = cells.find(({ page, slot }) => pages[page] && !buttonAt(pages[page], slot)) ?? { page: pages.length, slot: first };
   const placed = { ...button, slot: cell.slot };
   const next = cell.page === pages.length ? [...pages, { buttons: [placed] }] : pages.map((page, index) => (index === cell.page ? { buttons: sorted([...page.buttons, placed]) } : page));
@@ -155,7 +160,7 @@ function put(pages: Page[], button: Button, first: number, start: Cell = { page:
 export function addButton(config: Config, place: Place, cell: Cell, init: NewButton = { title: "" }): { config: Config; id: string } | null {
   const pages = pagesAt(config, place);
   const page = pages?.[cell.page];
-  if (!page || cell.slot < firstSlot(place) || cell.slot >= PAGE_SIZE || buttonAt(page, cell.slot)) return null;
+  if (!page || cell.slot < firstSlot(place) || cell.slot >= cellCount(config.grid) || buttonAt(page, cell.slot)) return null;
   const id = newId("b", allIds(config));
   const next = updatePagesAt(config, place, (current) =>
     current.map((existing, index) => (index === cell.page ? { buttons: sorted([...existing.buttons, { id, slot: cell.slot, ...init }]) } : existing)),
@@ -167,7 +172,7 @@ export function addButton(config: Config, place: Place, cell: Cell, init: NewBut
 export function insertCopy(config: Config, place: Place, button: Button, start: Cell): { config: Config; id: string } | null {
   if (!pagesAt(config, place)) return null;
   const copy = cloneButton(button, allIds(config));
-  const next = updatePagesAt(config, place, (pages) => put(pages, copy, firstSlot(place), start).pages);
+  const next = updatePagesAt(config, place, (pages) => put(pages, copy, firstSlot(place), cellCount(config.grid), start).pages);
   return { config: next, id: copy.id };
 }
 
@@ -195,7 +200,7 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
   switch (target.kind) {
     case "slot": {
       const into = pages[target.page];
-      if (!into || target.slot < firstSlot(place) || target.slot >= PAGE_SIZE) return null;
+      if (!into || target.slot < firstSlot(place) || target.slot >= cellCount(config.grid)) return null;
       if (target.page === fromPage && target.slot === button.slot) return null;
       // Dropping on another key swaps the two.
       const other = buttonAt(into, target.slot);
@@ -212,7 +217,7 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
     case "folder": {
       if (target.id === button.id) return null;
       return updateButton(removeButton(config, button.id), target.id, (folder) =>
-        folder.folder ? { ...folder, folder: { pages: put(folder.folder.pages, button, 1).pages } } : folder,
+        folder.folder ? { ...folder, folder: { pages: put(folder.folder.pages, button, 1, cellCount(config.grid)).pages } } : folder,
       );
     }
     case "parent": {
@@ -221,7 +226,7 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
       const home = folderId ? locateButton(config, folderId) : undefined;
       if (!home) return null;
       return updatePagesAt(removeButton(config, button.id), parent, (current) =>
-        put(current, button, firstSlot(parent), { page: home.cell.page, slot: home.cell.slot + 1 }).pages,
+        put(current, button, firstSlot(parent), cellCount(config.grid), { page: home.cell.page, slot: home.cell.slot + 1 }).pages,
       );
     }
   }
@@ -230,9 +235,13 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
 export type Direction = "left" | "right" | "up" | "down";
 
 // The key an arrow moves to: left and right walk the keys in reading order, up and down stay near the column.
-export function neighbor(pages: Page[], id: string, direction: Direction): string | undefined {
+export function neighbor(pages: Page[], grid: Grid, id: string, direction: Direction): string | undefined {
   const keys = pages.flatMap((page, index) =>
-    sorted(page.buttons).map((button) => ({ id: button.id, row: index * 3 + Math.floor(button.slot / COLUMNS), column: button.slot % COLUMNS })),
+    sorted(page.buttons).map((button) => ({
+      id: button.id,
+      row: index * grid.rows + Math.floor(button.slot / grid.columns),
+      column: button.slot % grid.columns,
+    })),
   );
   const at = keys.findIndex((key) => key.id === id);
   const from = keys[at];
@@ -243,6 +252,34 @@ export function neighbor(pages: Page[], id: string, direction: Direction): strin
   const ahead = keys.filter((key) => (key.row - from.row) * step > 0);
   ahead.sort((a, b) => Math.abs(a.row - from.row) - Math.abs(b.row - from.row) || Math.abs(a.column - from.column) - Math.abs(b.column - from.column));
   return ahead[0]?.id;
+}
+
+// Lays every page out on another grid. Keys keep their row and column; those outside it move to the first free
+// cells of their page, then of the others, then onto new pages. No key is ever removed.
+export function resizeGrid(config: Config, grid: Grid): { config: Config; moved: number } {
+  const from = config.grid;
+  const size = cellCount(grid);
+  let moved = 0;
+  const fit = (pages: Page[], first: number): Page[] => {
+    let next: Page[] = pages.map(() => ({ buttons: [] }));
+    const outside: { page: number; button: Button }[] = [];
+    pages.forEach((page, index) => {
+      for (const button of sorted(page.buttons)) {
+        const inner = button.folder ? { ...button, folder: { pages: fit(button.folder.pages, 1) } } : button;
+        const row = Math.floor(button.slot / from.columns);
+        const column = button.slot % from.columns;
+        if (row < grid.rows && column < grid.columns) next[index]?.buttons.push({ ...inner, slot: row * grid.columns + column });
+        else outside.push({ page: index, button: inner });
+      }
+    });
+    for (const { page, button } of outside) {
+      next = put(next, button, first, size, { page, slot: first }).pages;
+      moved += 1;
+    }
+    return next.map((page) => ({ buttons: sorted(page.buttons) }));
+  };
+  if (grid.columns === from.columns && grid.rows === from.rows) return { config, moved: 0 };
+  return { config: { ...mapProfiles(config, (pages) => fit(pages, 0)), grid }, moved };
 }
 
 export function addProfile(config: Config, name: string): { config: Config; id: string } {

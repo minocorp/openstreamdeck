@@ -14,6 +14,7 @@ import { HotkeyField } from "./HotkeyField";
 import { lang, t } from "./i18n";
 import { IconPicker } from "./IconPicker";
 import { Footer, Hint, Inspector, Section, SelectField, TitleField } from "./Inspector";
+import { covers } from "./KeyFace";
 import { countButtons, updateButton } from "./model";
 import { PALETTE } from "./palette";
 import { Button as UIButton, buttonVariants } from "./ui/button";
@@ -205,38 +206,55 @@ export function KeyInspector(props: {
 
       <Section title={t.image}>
         <ImageField button={button} image={props.image} onIcon={setIcon} onError={onError} />
+        {button.icon?.type === "image" && (
+          <SelectField
+            label={t.imageLayout}
+            value={button.icon.fill ? "fill" : "icon"}
+            options={[
+              { value: "fill", label: t.fillKey },
+              { value: "icon", label: t.centerIcon },
+            ]}
+            onChange={(layout) => button.icon?.type === "image" && setIcon({ ...button.icon, fill: layout === "fill" })}
+          />
+        )}
       </Section>
 
       <Section title={t.background}>
-        <SwatchGroup
-          className="gap-1.5"
-          aria-label={t.background}
-          value={button.background_color ?? ""}
-          onValueChange={(value) => edit((current) => ({ ...current, background_color: (value as string) || undefined }))}
-        >
-          <Swatch value="" color="var(--key)" aria-label={t.none} title={t.none} />
-          {PALETTE.map((swatch) => (
-            <Swatch key={swatch.hex} value={swatch.hex} color={swatch.hex} aria-label={swatch[lang]} title={swatch[lang]} />
-          ))}
-          <label
-            title={t.customColor}
-            className={cn(
-              "relative grid size-5 place-items-center rounded-full border border-dashed border-input text-faint has-focus-visible:ring-2 has-focus-visible:ring-ring/40",
-              custom && "border-none ring-2 ring-ring ring-offset-2 ring-offset-background",
-            )}
-            style={custom ? { background: button.background_color } : undefined}
-          >
-            {!custom && <PlusIcon className="size-3" />}
-            <input
-              type="color"
-              className="absolute inset-0 cursor-default opacity-0"
-              aria-label={t.customColor}
-              value={(button.background_color ?? "#1F1F1F").toLowerCase()}
-              onChange={(event) => edit((current) => ({ ...current, background_color: event.target.value.toUpperCase() }), "color:" + button.id)}
-            />
-          </label>
-        </SwatchGroup>
-        {custom && prefersDarkGlyph(button.background_color) && <Hint>{t.darkGlyph}</Hint>}
+        {props.image && covers(button) ? (
+          <Hint>{t.coversBackground}</Hint>
+        ) : (
+          <>
+            <SwatchGroup
+              className="gap-1.5"
+              aria-label={t.background}
+              value={button.background_color ?? ""}
+              onValueChange={(value) => edit((current) => ({ ...current, background_color: (value as string) || undefined }))}
+            >
+              <Swatch value="" color="var(--key)" aria-label={t.none} title={t.none} />
+              {PALETTE.map((swatch) => (
+                <Swatch key={swatch.hex} value={swatch.hex} color={swatch.hex} aria-label={swatch[lang]} title={swatch[lang]} />
+              ))}
+              <label
+                title={t.customColor}
+                className={cn(
+                  "relative grid size-5 place-items-center rounded-full border border-dashed border-input text-faint has-focus-visible:ring-2 has-focus-visible:ring-ring/40",
+                  custom && "border-none ring-2 ring-ring ring-offset-2 ring-offset-background",
+                )}
+                style={custom ? { background: button.background_color } : undefined}
+              >
+                {!custom && <PlusIcon className="size-3" />}
+                <input
+                  type="color"
+                  className="absolute inset-0 cursor-default opacity-0"
+                  aria-label={t.customColor}
+                  value={(button.background_color ?? "#1F1F1F").toLowerCase()}
+                  onChange={(event) => edit((current) => ({ ...current, background_color: event.target.value.toUpperCase() }), "color:" + button.id)}
+                />
+              </label>
+            </SwatchGroup>
+            {custom && prefersDarkGlyph(button.background_color) && <Hint>{t.darkGlyph}</Hint>}
+          </>
+        )}
       </Section>
 
       <Footer>
@@ -319,7 +337,8 @@ function imageLabel(icon: Icon | undefined): string {
     case "emoji":
       return icon.value;
     case "image":
-      return fileName(icon.path);
+      // Uploads are stored under a hash; only files picked in place have a name worth showing.
+      return icon.path.startsWith("images/") ? t.uploadedImage : fileName(icon.path);
     case "app_icon":
       return t.appIcon;
   }
@@ -337,8 +356,9 @@ function ImageField({ button, image, onIcon, onError }: { button: Button; image:
   const upload = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const { path } = await api.upload(file);
-      set({ type: "image", path });
+      // Photos cover the key; pictures with transparent parts are icons.
+      const { path, opaque } = await api.upload(file);
+      set({ type: "image", path, fill: opaque });
     } catch (failure) {
       onError(describe(failure));
     }
@@ -349,7 +369,14 @@ function ImageField({ button, image, onIcon, onError }: { button: Button; image:
         className={cn("relative size-10 shrink-0 overflow-hidden rounded-[22%] bg-key", prefersDarkGlyph(button.background_color) ? "text-black" : "text-white")}
         style={button.background_color ? { background: button.background_color } : undefined}
       >
-        {image && <img className="absolute inset-[14%] size-[72%] object-contain" src={imageUrl(image)} alt="" draggable={false} />}
+        {image && (
+          <img
+            className={covers(button) ? "absolute inset-0 size-full object-cover" : "absolute inset-[14%] size-[72%] object-contain"}
+            src={imageUrl(image)}
+            alt=""
+            draggable={false}
+          />
+        )}
       </span>
       <span className="min-w-0 flex-1 truncate text-muted-foreground">{imageLabel(icon)}</span>
       <Popover open={open} onOpenChange={setOpen}>
