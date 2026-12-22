@@ -7,7 +7,7 @@ const meta = {
   component: Button,
   args: { children: "실행", variant: "default", size: "default", disabled: false },
   argTypes: {
-    variant: { control: "inline-radio", options: ["default", "primary", "ghost", "destructive", "link"] },
+    variant: { control: "inline-radio", options: ["default", "primary", "ghost", "destructive", "destructive-ghost", "link"] },
     size: { control: "inline-radio", options: ["default", "sm", "icon", "icon-sm"] },
   },
 } satisfies Meta<typeof Button>;
@@ -19,7 +19,7 @@ export const Playground: Story = {};
 
 export const Variants: Story = {
   render: () => (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button variant="primary">완료</Button>
       <Button>
         <PlayIcon weight="fill" />
@@ -27,6 +27,7 @@ export const Variants: Story = {
       </Button>
       <Button variant="ghost">취소</Button>
       <Button variant="destructive">기기 삭제</Button>
+      <Button variant="destructive-ghost">해제</Button>
       <Button variant="link">Finder에서 보기</Button>
     </div>
   ),

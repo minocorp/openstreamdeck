@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { PALETTE } from "../palette";
+import { keyCorner } from "@/features/deck/KeyFace";
+import { PALETTE } from "@/lib/palette";
 import { Swatch, SwatchGroup } from "./swatch";
 
 function KeyColor() {
@@ -8,7 +9,7 @@ function KeyColor() {
   return (
     <div className="grid justify-items-start gap-4">
       <div
-        className="grid size-20 place-items-center rounded-[12%] text-xl font-semibold text-white"
+        className={`grid size-20 place-items-center text-xl font-semibold text-white ${keyCorner}`}
         style={{ background: color || "var(--key)" }}
       >
         Aa

@@ -24,7 +24,7 @@
   --text-xl: 16px;
   --text-xl--line-height: 22px;
 
-  --radius-xs: 4px;
+  --radius-xs: 3px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
@@ -43,7 +43,6 @@
   --color-white: #ffffff;
   --color-shell: var(--shell);
   --color-canvas: var(--canvas);
-  --color-sidebar: var(--sidebar);
   --color-toolbar: var(--toolbar);
   --color-background: var(--background);
   --color-dock: var(--dock);
@@ -67,7 +66,6 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-input-hover: var(--input-hover);
-  --color-ring: var(--ring);
   --color-destructive: var(--destructive);
   --color-destructive-soft: var(--destructive-soft);
   --color-ok: var(--ok);
@@ -80,21 +78,17 @@
   --color-key-empty-border: var(--key-empty-border);
   --color-key-failure: var(--key-failure);
   --color-deck-foreground: var(--deck-foreground);
-  --color-deck-muted: var(--deck-muted);
-  --color-deck-faint: var(--deck-faint);
-  --color-deck-line: var(--deck-line);
 }
 
 /* ============================================================================
    Tier 1 & 2 Tokens: Light Default (Balanced Inset Shell + iOS 0.3.0 DeckUI)
-   Uses explicit media query + [data-theme] instead of light-dark() for full
-   macOS 13+ WKWebView and WebView2 compatibility.
+   WCAG AA (>= 4.5:1) verified for foreground, muted-foreground, faint, and warn.
+   Uses explicit media query + [data-theme] for macOS 13+ WKWebView & WebView2.
    ============================================================================ */
 :root {
   color-scheme: light;
 
   --shell: #f2f2f3;
-  --sidebar: #f2f2f3;
   --canvas: #fafafa;
   --toolbar: #ffffff;
   --background: #ffffff;
@@ -111,8 +105,8 @@
   --segment-active: #ffffff;
 
   --foreground: #141414;
-  --muted-foreground: #595959;
-  --faint: #787878;
+  --muted-foreground: #525256;
+  --faint: #636366;
 
   --primary: #141414;
   --primary-foreground: #ffffff;
@@ -123,18 +117,20 @@
   --border: rgb(0 0 0 / 0.072);
   --input: rgb(0 0 0 / 0.125);
   --input-hover: rgb(0 0 0 / 0.22);
-  --ring: #1e6ef4;
 
   --destructive: #cc352e;
-  --destructive-soft: rgb(204 53 46 / 0.10);
+  --destructive-soft: rgb(204 53 46 / 0.1);
   --ok: #178739;
-  --warn: #b26a00;
+  --warn: #945200;
+
+  --scrollbar-thumb: rgb(0 0 0 / 0.16);
+  --scrollbar-thumb-hover: rgb(0 0 0 / 0.28);
 
   --control-sheen: 0 0.5px 1px rgb(0 0 0 / 0.055);
   --sheet-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 0 0 1px rgb(0 0 0 / 0.07);
   --deck-shadow: 0 22px 48px -12px rgb(0 0 0 / 0.21), 0 4px 12px -2px rgb(0 0 0 / 0.11), 0 0 0 1px rgb(0 0 0 / 0.08);
   --popover-shadow: 0 12px 34px rgb(0 0 0 / 0.14), 0 0 0 1px rgb(0 0 0 / 0.08);
-  --dialog-shadow: 0 20px 56px rgb(0 0 0 / 0.20), 0 0 0 1px rgb(0 0 0 / 0.08);
+  --dialog-shadow: 0 20px 56px rgb(0 0 0 / 0.2), 0 0 0 1px rgb(0 0 0 / 0.08);
 
   /* Hardware Deck Tokens (1:1 shared with iOS 0.3.0 DeckUI) */
   --deck: #000000;
@@ -145,9 +141,6 @@
   --key-empty-border: rgb(255 255 255 / 0.055);
   --key-failure: #e9152d;
   --deck-foreground: #f2f2f2;
-  --deck-muted: #9e9e9e;
-  --deck-faint: #767676;
-  --deck-line: rgb(255 255 255 / 0.12);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -155,7 +148,6 @@
     color-scheme: dark;
 
     --shell: #0a0a0b;
-    --sidebar: #0a0a0b;
     --canvas: #121213;
     --toolbar: #151516;
     --background: #161617;
@@ -172,8 +164,8 @@
     --segment-active: rgb(255 255 255 / 0.13);
 
     --foreground: #f2f2f2;
-    --muted-foreground: #9e9e9e;
-    --faint: #757575;
+    --muted-foreground: #a8a8ad;
+    --faint: #8e8e93;
 
     --primary: #f2f2f2;
     --primary-foreground: #111111;
@@ -182,13 +174,15 @@
 
     --border: rgb(255 255 255 / 0.072);
     --input: rgb(255 255 255 / 0.11);
-    --input-hover: rgb(255 255 255 / 0.20);
-    --ring: #3b86ff;
+    --input-hover: rgb(255 255 255 / 0.2);
 
     --destructive: #ff453a;
     --destructive-soft: rgb(255 69 58 / 0.14);
     --ok: #30d158;
     --warn: #ff9f0a;
+
+    --scrollbar-thumb: rgb(255 255 255 / 0.16);
+    --scrollbar-thumb-hover: rgb(255 255 255 / 0.28);
 
     --control-sheen: inset 0 0.5px 0 rgb(255 255 255 / 0.06);
     --sheet-shadow: 0 0 0 1px rgb(255 255 255 / 0.075), 0 8px 24px rgb(0 0 0 / 0.35);
@@ -202,7 +196,6 @@
   color-scheme: dark;
 
   --shell: #0a0a0b;
-  --sidebar: #0a0a0b;
   --canvas: #121213;
   --toolbar: #151516;
   --background: #161617;
@@ -219,8 +212,8 @@
   --segment-active: rgb(255 255 255 / 0.13);
 
   --foreground: #f2f2f2;
-  --muted-foreground: #9e9e9e;
-  --faint: #757575;
+  --muted-foreground: #a8a8ad;
+  --faint: #8e8e93;
 
   --primary: #f2f2f2;
   --primary-foreground: #111111;
@@ -229,13 +222,15 @@
 
   --border: rgb(255 255 255 / 0.072);
   --input: rgb(255 255 255 / 0.11);
-  --input-hover: rgb(255 255 255 / 0.20);
-  --ring: #3b86ff;
+  --input-hover: rgb(255 255 255 / 0.2);
 
   --destructive: #ff453a;
   --destructive-soft: rgb(255 69 58 / 0.14);
   --ok: #30d158;
   --warn: #ff9f0a;
+
+  --scrollbar-thumb: rgb(255 255 255 / 0.16);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 0.28);
 
   --control-sheen: inset 0 0.5px 0 rgb(255 255 255 / 0.06);
   --sheet-shadow: 0 0 0 1px rgb(255 255 255 / 0.075), 0 8px 24px rgb(0 0 0 / 0.35);
@@ -247,6 +242,26 @@
 @layer base {
   * {
     border-color: var(--color-border);
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: var(--scrollbar-thumb);
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
   }
 
   body {

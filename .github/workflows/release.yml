@@ -188,7 +188,10 @@ jobs:
           $exe = "apps/desktop/target/$target/release/openstreamdeck.exe"
           $pfx = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\*\signtool.exe" |
+            Where-Object { $_.Directory.Name -in @("arm64", "x64") } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
           try {
             & $signtool sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -204,12 +207,15 @@ jobs:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }}
+          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }} -SkipBuild
           $setup = "apps/desktop/target/OpenStreamDeck-$env:VERSION-${{ matrix.arch }}-setup.exe"
           if ($env:WINDOWS_CERTIFICATE) {
             $pfx = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\*\signtool.exe" |
+            Where-Object { $_.Directory.Name -in @("arm64", "x64") } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
             try {
               & $signtool sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setup
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

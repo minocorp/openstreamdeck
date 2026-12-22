@@ -8,10 +8,12 @@ use std::{
 
 use image::RgbaImage;
 use openstreamdeck::{
-    app::{Core, Paths},
-    config::{Config, MediaKey},
-    i18n::Lang,
-    keys::Hotkey,
+    core::{
+        app::{Core, Paths},
+        config::{Config, MediaKey},
+        keys::Hotkey,
+    },
+    host::i18n::Lang,
     os::{Failure, InstalledApp, Os, RunningApp},
 };
 
@@ -111,8 +113,9 @@ pub fn config() -> Config {
     } else {
         "echo deploy failed >&2; exit 1"
     };
-    let json =
-        CONFIG.replace("cmd+shift+4", &format!("{}+shift+4", openstreamdeck::keys::META)).replace("__FAIL_CMD__", fail);
+    let json = CONFIG
+        .replace("cmd+shift+4", &format!("{}+shift+4", openstreamdeck::core::keys::META))
+        .replace("__FAIL_CMD__", fail);
     serde_json::from_str(&json).unwrap()
 }
 
