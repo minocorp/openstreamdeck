@@ -1,16 +1,10 @@
 use std::{
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::Context;
-use openstreamdeck::{
-    app::{Core, Paths},
-    editor::{HostHooks, Picker},
-    i18n::Lang,
-    os::{Native, Pick},
-    server::{self, Services},
-};
 use resvg::{tiny_skia, usvg};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
@@ -26,16 +20,27 @@ use tray_icon::{
     menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use crate::{updater::Updater, window::EditorWindow};
+use crate::{
+    core::app::{Core, Paths},
+    host::{i18n::Lang, window::EditorWindow},
+    net::{
+        editor::{HostHooks, Picker},
+        server::{self, Services},
+    },
+    os::{Native, Pick},
+    updater::Updater,
+};
 
 const PERMISSION_CHECK: Duration = Duration::from_secs(2);
-const ICON_PIXELS: u32 = if cfg!(target_os = "windows") { 32 } else { 25 };
+/// 36px @2x = crisp 18pt standard macOS menu bar icon; 32px @1x on Windows.
+const ICON_PIXELS: u32 = if cfg!(target_os = "windows") { 32 } else { 36 };
 const ICON_SCALE: f64 = if cfg!(target_os = "windows") { 1.0 } else { 2.0 };
 const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" fill="{color}"><rect x="0" y="0" width="7" height="7" rx="1.8"/><rect x="9" y="0" width="7" height="7" rx="1.8"/><rect x="18" y="0" width="7" height="7" rx="1.8"/><rect x="0" y="9" width="7" height="7" rx="1.8"/><rect x="9" y="9" width="7" height="7" rx="1.8"/><rect x="18" y="9" width="7" height="7" rx="1.8"/><rect x="0" y="18" width="7" height="7" rx="1.8"/><rect x="9" y="18" width="7" height="7" rx="1.8"/><rect x="18" y="18" width="7" height="7" rx="1.8"/></svg>"##;
 
 enum UserEvent {
     Menu(MenuEvent),
     Tray(TrayIconEvent),
+    Activate,
     Theme,
     Pick(Pick, oneshot::Sender<Option<String>>),
     SyncLoginCheck(bool),
@@ -43,7 +48,8 @@ enum UserEvent {
     WindowIpc(String),
     Sessions,
     Update(Option<String>),
-    Quit,
+    CheckForUpdates,
+    InstallAndQuit(Option<PathBuf>),
 }
 
 struct Items {
@@ -82,9 +88,10 @@ impl Items {
             permission_shown: false,
             icon: None,
         };
-        let separator = PredefinedMenuItem::separator();
+        let sep_top = PredefinedMenuItem::separator();
+        let sep_mid = PredefinedMenuItem::separator();
         let mut entries: Vec<&dyn IsMenuItem> =
-            vec![&items.status, &separator, &items.open_editor, &items.connect, &separator, &items.login];
+            vec![&items.status, &sep_top, &items.open_editor, &items.connect, &sep_mid, &items.login];
         entries.extend(items.update.as_ref().map(|update| update as &dyn IsMenuItem));
         entries.push(&items.quit);
         items.menu.append_items(&entries)?;
@@ -113,10 +120,14 @@ pub fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let lang = Lang::system();
     let paths = Paths::system().context("no application data folder")?;
-    let Some(lock) = Native::single_instance(&paths)? else {
-        tracing::info!("OpenStreamDeck is already running");
-        return Ok(());
+    let mut lock = match Native::single_instance(&paths)? {
+        Some(lock) => Some(lock),
+        None => {
+            tracing::info!("OpenStreamDeck is already running");
+            return Ok(());
+        }
     };
+    let webview_dir = paths.webview();
     let core = Core::open(paths, lang, Arc::new(Native))?;
     let runtime = tokio::runtime::Runtime::new()?;
 
@@ -149,6 +160,7 @@ pub fn run() -> anyhow::Result<()> {
     };
 
     let updater = Updater::start(
+        lang,
         {
             let proxy = proxy.clone();
             move |version| {
@@ -157,8 +169,8 @@ pub fn run() -> anyhow::Result<()> {
         },
         {
             let proxy = proxy.clone();
-            move || {
-                let _ = proxy.send_event(UserEvent::Quit);
+            move |installer_path| {
+                let _ = proxy.send_event(UserEvent::InstallAndQuit(installer_path));
             }
         },
     );
@@ -176,10 +188,17 @@ pub fn run() -> anyhow::Result<()> {
             })
         }),
         request_permission: Some(Arc::new(Native::request_post_events)),
+        check_for_updates: updater.as_ref().map(|_| {
+            let proxy = proxy.clone();
+            Arc::new(move || {
+                let _ = proxy.send_event(UserEvent::CheckForUpdates);
+            }) as crate::net::editor::CheckForUpdates
+        }),
         native_window: true,
     };
 
     let services = runtime.block_on(server::start_with_hooks(core.clone(), hooks))?;
+    let editor_origin = format!("http://127.0.0.1:{}", services.editor.port);
     runtime.spawn({
         let mut sessions = core.sessions();
         let proxy = proxy.clone();
@@ -192,9 +211,20 @@ pub fn run() -> anyhow::Result<()> {
         }
     });
     core.set_front_app(Native::front_app());
+    // Offload front-app profile rendering onto Tokio so the OS UI/WinEvent thread never blocks on disk or icon work.
     let front_app_observer = Native::observe_front_app({
         let core = core.clone();
-        move |app| core.set_front_app(app)
+        let handle = runtime.handle().clone();
+        move |app| {
+            let core = core.clone();
+            handle.spawn_blocking(move || core.set_front_app(app));
+        }
+    });
+    let activate_observer = Native::observe_activate({
+        let proxy = proxy.clone();
+        move || {
+            let _ = proxy.send_event(UserEvent::Activate);
+        }
     });
     let theme_observer = Native::watch_tray_theme({
         let proxy = proxy.clone();
@@ -205,16 +235,21 @@ pub fn run() -> anyhow::Result<()> {
 
     let mut items = Items::new(lang, updater.is_some())?;
     let mut editor_window: Option<EditorWindow> = None;
+    let mut permission_allowed = core.os.can_post_events();
+    let mut next_permission_check =
+        (Native::NEEDS_PERMISSION_POLL && !permission_allowed).then(|| Instant::now() + PERMISSION_CHECK);
     // A key input permission granted while the app runs takes effect only after a relaunch, so the app restarts
     // itself once when it notices one.
     let mut restart_when_trusted = Native::NEEDS_PERMISSION_POLL && !Native::trusted();
+    let mut stopped = false;
+
     event_loop.run(move |event, target, control_flow| {
-        let _keep = (&runtime, &front_app_observer, &theme_observer, &lock);
-        *control_flow = if Native::NEEDS_PERMISSION_POLL {
-            ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK)
-        } else {
-            ControlFlow::Wait
+        let _keep = (&runtime, &front_app_observer, &activate_observer, &theme_observer);
+        *control_flow = match next_permission_check {
+            Some(deadline) => ControlFlow::WaitUntil(deadline),
+            None => ControlFlow::Wait,
         };
+
         let open_editor = |window_slot: &mut Option<EditorWindow>, screen: Option<&str>| {
             let url = services.editor.native_url(screen);
             let drop_proxy = proxy.clone();
@@ -222,8 +257,12 @@ pub fn run() -> anyhow::Result<()> {
             if let Err(error) = EditorWindow::open_or_focus(
                 window_slot,
                 target,
-                &url,
-                screen,
+                crate::host::window::OpenOptions {
+                    url: &url,
+                    allowed_origin: &editor_origin,
+                    webview_dir: &webview_dir,
+                    screen,
+                },
                 move |paths, x, y| {
                     let _ = drop_proxy.send_event(UserEvent::NativeDrop { paths, x, y });
                 },
@@ -235,10 +274,40 @@ pub fn run() -> anyhow::Result<()> {
                 Native::open_url(&services.editor.url(screen));
             }
         };
+
+        // Check permission deadline on any wake so active mouse/window events never starve detection.
+        if let Some(deadline) = next_permission_check
+            && Instant::now() >= deadline
+        {
+            let allowed = core.os.can_post_events();
+            if !allowed && restart_when_trusted && Native::trusted() {
+                restart_when_trusted = false;
+                match Native::relaunch_after_exit() {
+                    Ok(()) => {
+                        tracing::info!("restarting so key input is allowed");
+                        EditorWindow::close(&mut editor_window);
+                        quit(&services, &mut items, &mut stopped, control_flow);
+                        return;
+                    }
+                    Err(error) => tracing::warn!("could not restart to allow key input: {error}"),
+                }
+            }
+            if allowed != permission_allowed {
+                permission_allowed = allowed;
+                core.notify_settings_changed(Native::opens_at_login(), allowed);
+            }
+            items.show_permission(!allowed);
+            next_permission_check = if allowed { None } else { Some(Instant::now() + PERMISSION_CHECK) };
+            *control_flow = match next_permission_check {
+                Some(next) => ControlFlow::WaitUntil(next),
+                None => ControlFlow::Wait,
+            };
+        }
+
         match event {
             Event::NewEvents(StartCause::Init) => {
                 items.status.set_text(status(&core, &services));
-                items.show_permission(!core.os.can_post_events());
+                items.show_permission(!permission_allowed);
                 let builder = TrayIconBuilder::new()
                     .with_menu(Box::new(items.menu.clone()))
                     .with_menu_on_left_click(Native::TRAY_MENU_ON_LEFT_CLICK)
@@ -249,21 +318,8 @@ pub fn run() -> anyhow::Result<()> {
                 let builder = builder.with_icon(icon(Native::tray_icon_color()));
                 items.icon = builder.build().inspect_err(|error| tracing::error!("tray icon failed: {error}")).ok();
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) if Native::NEEDS_PERMISSION_POLL => {
-                let allowed = core.os.can_post_events();
-                if !allowed && restart_when_trusted && Native::trusted() {
-                    restart_when_trusted = false;
-                    match Native::relaunch_after_exit() {
-                        Ok(()) => {
-                            tracing::info!("restarting so key input is allowed");
-                            EditorWindow::close(&mut editor_window);
-                            quit(&services, &mut items, control_flow);
-                            return;
-                        }
-                        Err(error) => tracing::warn!("could not restart to allow key input: {error}"),
-                    }
-                }
-                items.show_permission(!allowed);
+            Event::Reopen { .. } | Event::UserEvent(UserEvent::Activate) => {
+                open_editor(&mut editor_window, None);
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. }
                 if editor_window.as_ref().is_some_and(|window| window.id() == window_id) =>
@@ -277,8 +333,12 @@ pub fn run() -> anyhow::Result<()> {
                 if let Some(tray) = &items.icon {
                     let _ = tray.set_icon(Some(icon(Native::tray_icon_color())));
                 }
+                if let Some(window) = &editor_window {
+                    window.set_dark_theme(Native::system_uses_dark_theme());
+                }
             }
             Event::UserEvent(UserEvent::Update(version)) => {
+                core.set_available_update(version.clone());
                 if let Some(update) = &items.update {
                     update.set_text(match version {
                         Some(version) => lang.install_update(&version),
@@ -286,8 +346,14 @@ pub fn run() -> anyhow::Result<()> {
                     });
                 }
             }
+            Event::UserEvent(UserEvent::CheckForUpdates) => {
+                if let Some(updater) = &updater {
+                    updater.check_for_updates();
+                }
+            }
             Event::UserEvent(UserEvent::Pick(kind, reply)) => {
-                let _ = reply.send(Native::pick(kind));
+                let owner = editor_window.as_ref().and_then(EditorWindow::hwnd_raw);
+                let _ = reply.send(Native::pick(kind, owner));
             }
             Event::UserEvent(UserEvent::SyncLoginCheck(checked)) => {
                 items.login.set_checked(checked);
@@ -309,9 +375,20 @@ pub fn run() -> anyhow::Result<()> {
             })) => {
                 open_editor(&mut editor_window, None);
             }
-            Event::UserEvent(UserEvent::Quit) => {
+            Event::UserEvent(UserEvent::InstallAndQuit(installer_path)) => {
                 EditorWindow::close(&mut editor_window);
-                quit(&services, &mut items, control_flow);
+                quit(&services, &mut items, &mut stopped, control_flow);
+                // Drop the single-instance lock BEFORE launching the Windows silent installer so Inno Setup's
+                // AppMutex check never aborts due to a race.
+                let _ = lock.take();
+                #[cfg(target_os = "windows")]
+                if let Some(path) = installer_path
+                    && let Err(error) = crate::updater::spawn_installer(&path)
+                {
+                    tracing::error!("failed to start verified installer: {error:#}");
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = installer_path;
             }
             Event::UserEvent(UserEvent::Menu(event)) => {
                 let id = event.id();
@@ -325,23 +402,32 @@ pub fn run() -> anyhow::Result<()> {
                     if let Err(error) = Native::set_opens_at_login(!Native::opens_at_login()) {
                         tracing::warn!("login item change failed: {error}");
                     }
-                    items.login.set_checked(Native::opens_at_login());
+                    let actual = Native::opens_at_login();
+                    items.login.set_checked(actual);
+                    core.notify_settings_changed(actual, core.os.can_post_events());
                 } else if let Some(updater) = &updater
                     && items.update.as_ref().is_some_and(|update| update.id() == id)
                 {
                     updater.check_for_updates();
                 } else if id == items.quit.id() {
                     EditorWindow::close(&mut editor_window);
-                    quit(&services, &mut items, control_flow);
+                    quit(&services, &mut items, &mut stopped, control_flow);
                 }
+            }
+            Event::LoopDestroyed if !stopped => {
+                stopped = true;
+                services.stop();
             }
             _ => {}
         }
     })
 }
 
-fn quit(services: &Services, items: &mut Items, control_flow: &mut ControlFlow) {
-    services.stop();
+fn quit(services: &Services, items: &mut Items, stopped: &mut bool, control_flow: &mut ControlFlow) {
+    if !*stopped {
+        *stopped = true;
+        services.stop();
+    }
     items.icon = None;
     *control_flow = ControlFlow::Exit;
 }
@@ -349,7 +435,7 @@ fn quit(services: &Services, items: &mut Items, control_flow: &mut ControlFlow) 
 fn status(core: &Core, services: &Services) -> String {
     match &services.phone {
         Ok(_) => core.lang.phones_connected(Core::connected_count(&core.sessions().borrow())),
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(core.config().port()),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(services.phone_port_bound),
         Err(error) => error.to_string(),
     }
 }

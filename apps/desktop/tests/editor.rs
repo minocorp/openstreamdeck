@@ -1,6 +1,6 @@
 mod common;
 
-use openstreamdeck::editor::{self, KEY_HEADER};
+use openstreamdeck::net::editor::{self, KEY_HEADER};
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
 
@@ -230,4 +230,110 @@ async fn supports_run_output_live_mirror_and_settings() {
         .unwrap();
     let payload = std::str::from_utf8(&chunk).unwrap();
     assert!(payload.contains("active_profile_changed") && payload.contains("p_figma"), "unexpected sse: {payload}");
+}
+
+#[tokio::test]
+async fn supports_host_hooks_update_events_and_rejects_pairing_when_phone_port_zero() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use tokio::sync::oneshot;
+    use tokio_util::sync::CancellationToken;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (core, _) = common::core(directory.path());
+    let login = Arc::new(AtomicBool::new(false));
+    let perm_calls = Arc::new(AtomicUsize::new(0));
+    let update_calls = Arc::new(AtomicUsize::new(0));
+    let shutdown = CancellationToken::new();
+
+    let hooks = editor::HostHooks {
+        picker: Some(Arc::new(|kind| {
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(Some(format!("/picked/{kind:?}")));
+            rx
+        })),
+        opens_at_login: Some({
+            let login = login.clone();
+            Arc::new(move || login.load(Ordering::SeqCst))
+        }),
+        set_opens_at_login: Some({
+            let login = login.clone();
+            Arc::new(move |enabled| {
+                login.store(enabled, Ordering::SeqCst);
+                Ok(())
+            })
+        }),
+        request_permission: Some({
+            let perm_calls = perm_calls.clone();
+            Arc::new(move || {
+                perm_calls.fetch_add(1, Ordering::SeqCst);
+            })
+        }),
+        check_for_updates: Some({
+            let update_calls = update_calls.clone();
+            Arc::new(move || {
+                update_calls.fetch_add(1, Ordering::SeqCst);
+            })
+        }),
+        native_window: true,
+    };
+
+    // phone_port = 0 simulates bind failure (AddrInUse).
+    let running = editor::start_with_hooks(core.clone(), 0, hooks, shutdown.clone()).await.unwrap();
+    let client = Client::new();
+    let base = format!("http://127.0.0.1:{}", running.port);
+    let req = |method: reqwest::Method, path: &str| {
+        client.request(method, format!("{base}{path}")).header(KEY_HEADER, &running.key)
+    };
+
+    // Pairing returns 503 instead of broken port=0 QR.
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/pairing").send().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    // Picker, settings, permission, and update hooks work.
+    let picked: Value = req(reqwest::Method::POST, "/api/pick")
+        .json(&json!({ "kind": "folder" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(picked["path"], "/picked/Folder");
+
+    let settings: Value = req(reqwest::Method::PUT, "/api/settings")
+        .json(&json!({ "opens_at_login": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["opens_at_login"], true);
+
+    assert_eq!(req(reqwest::Method::POST, "/api/permission").send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(perm_calls.load(Ordering::SeqCst), 1);
+
+    assert_eq!(req(reqwest::Method::POST, "/api/update").send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(update_calls.load(Ordering::SeqCst), 1);
+
+    // available_update appears in state and broadcasts over SSE.
+    let mut sse = req(reqwest::Method::GET, "/api/events").send().await.unwrap();
+    core.set_available_update(Some("0.4.0".into()));
+    let chunk = tokio::time::timeout(std::time::Duration::from_secs(3), sse.chunk())
+        .await
+        .expect("update sse arrived")
+        .unwrap()
+        .unwrap();
+    let payload = std::str::from_utf8(&chunk).unwrap();
+    assert!(payload.contains("update_available") && payload.contains("0.4.0"), "unexpected sse: {payload}");
+    let state: Value = req(reqwest::Method::GET, "/api/state").send().await.unwrap().json().await.unwrap();
+    assert_eq!(state["available_update"], "0.4.0");
+    assert_eq!(state["native_window"], true);
+
+    shutdown.cancel();
 }

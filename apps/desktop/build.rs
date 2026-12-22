@@ -8,9 +8,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.bytes(["."]);
     config.compile_protos(&[proto], &["../../protocol"])?;
 
+    export_updater_public_key()?;
+
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         compile_windows_resources()?;
     }
+    Ok(())
+}
+
+fn export_updater_public_key() -> Result<(), Box<dyn std::error::Error>> {
+    let plist_path = "macos/Info.plist";
+    println!("cargo:rerun-if-changed={plist_path}");
+    let plist = std::fs::read_to_string(plist_path)?;
+    let after_key =
+        plist.split_once("<key>SUPublicEDKey</key>").ok_or("SUPublicEDKey missing from macos/Info.plist")?.1;
+    let after_open = after_key.split_once("<string>").ok_or("SUPublicEDKey string tag missing in macos/Info.plist")?.1;
+    let key =
+        after_open.split_once("</string>").ok_or("SUPublicEDKey closing tag missing in macos/Info.plist")?.0.trim();
+    if key.is_empty() {
+        return Err("SUPublicEDKey is empty in macos/Info.plist".into());
+    }
+    println!("cargo:rustc-env=OSD_PUBLIC_ED25519_KEY={key}");
     Ok(())
 }
 
@@ -27,9 +45,16 @@ fn compile_windows_resources() -> Result<(), Box<dyn std::error::Error>> {
     let patch = env::var("CARGO_PKG_VERSION_PATCH")?;
     let version = env::var("CARGO_PKG_VERSION")?;
 
+    let manifest_template = std::fs::read_to_string("windows/OpenStreamDeck.exe.manifest")?;
+    let rendered_manifest =
+        manifest_template.replacen("version=\"1.0.0.0\"", &format!("version=\"{major}.{minor}.{patch}.0\""), 1);
+    std::fs::write(out_dir.join("OpenStreamDeck.generated.manifest"), rendered_manifest)?;
+
     let status = Command::new(rc)
+        .arg("/nologo")
+        .arg("/I")
+        .arg(&out_dir)
         .args([
-            "/nologo",
             &format!("/DAPP_VERSION_MAJOR={major}"),
             &format!("/DAPP_VERSION_MINOR={minor}"),
             &format!("/DAPP_VERSION_PATCH={patch}"),
@@ -62,7 +87,12 @@ fn find_rc_exe() -> Option<PathBuf> {
             continue;
         };
         let mut versions: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-        versions.sort();
+        versions.sort_by_key(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.split('.').map(|part| part.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+                .unwrap_or_default()
+        });
         for dir in versions.into_iter().rev() {
             let candidate = dir.join(host).join("rc.exe");
             if candidate.is_file() {

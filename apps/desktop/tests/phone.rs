@@ -4,9 +4,11 @@ use std::{net::TcpListener, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use openstreamdeck::{
-    app::Core,
-    phone,
-    proto::{self, desktop_message::Body, hello::Credential, phone_message, rejected::Reason},
+    core::app::Core,
+    net::{
+        phone,
+        proto::{self, desktop_message::Body, hello::Credential, phone_message, rejected::Reason},
+    },
 };
 use prost::Message as _;
 use rustls::{
@@ -26,6 +28,7 @@ use tokio_tungstenite::{
         http::HeaderValue,
     },
 };
+use tokio_util::sync::CancellationToken;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -97,7 +100,7 @@ impl Desktop {
         let (core, recorder) = common::core(directory.path());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(phone::serve(core.clone(), listener));
+        tokio::spawn(phone::serve(core.clone(), listener, CancellationToken::new()));
         Desktop { core, recorder, port, _directory: directory }
     }
 
@@ -208,7 +211,7 @@ async fn pairs_shows_the_profile_and_runs_presses() {
     assert!(press(&mut socket, 2, "b_play").await.ok);
     assert_eq!(
         desktop.recorder.take(),
-        [format!("hotkey {}+shift+4", openstreamdeck::keys::META), "media PlayPause".into()]
+        [format!("hotkey {}+shift+4", openstreamdeck::core::keys::META), "media PlayPause".into()]
     );
 
     let failed = press(&mut socket, 3, "b_rocket").await;
@@ -233,7 +236,7 @@ async fn sends_changes_and_only_new_images() {
     assert_eq!(edited.profile.as_ref().unwrap().pages[0].buttons[0].title, "Shot");
     assert!(edited.images.is_empty());
 
-    config.profiles[0].pages[0].buttons[0].background_color = Some(openstreamdeck::config::Color(0xFFCC00));
+    config.profiles[0].pages[0].buttons[0].background_color = Some(openstreamdeck::core::config::Color(0xFFCC00));
     desktop.core.update_config(config).unwrap();
     let recolored = show_profile(&mut socket).await;
     let image_id = &recolored.profile.unwrap().pages[0].buttons[0].image_id;
@@ -321,7 +324,7 @@ async fn refuses_wrong_certificates_and_protocols() {
 async fn shows_larger_grids_and_fits_them_to_older_phones() {
     let desktop = Desktop::start().await;
     let mut config = common::config();
-    config.grid = openstreamdeck::config::Grid { columns: 8, rows: 4 };
+    config.grid = openstreamdeck::core::config::Grid { columns: 8, rows: 4 };
     // Row 1, column 6 on the 8x4 grid: past the five columns an older phone has.
     config.profiles[0].pages[0].buttons[2].slot = 13;
     desktop.core.update_config(config).unwrap();
@@ -353,4 +356,16 @@ async fn closes_connections_that_never_say_hello() {
     send(&mut socket, phone_message::Body::Press(proto::Press { press_id: 1, button_id: "b_capture".into() })).await;
     assert_eq!(receive(&mut socket).await, None);
     assert!(desktop.recorder.take().is_empty());
+}
+
+#[tokio::test]
+async fn stops_cleanly_when_shutdown_token_cancels() {
+    let directory = tempfile::tempdir().unwrap();
+    let (core, _) = common::core(directory.path());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn(phone::serve(core, listener, shutdown.clone()));
+    shutdown.cancel();
+    let result = timeout(Duration::from_secs(3), task).await.expect("phone server stopped in time").unwrap();
+    assert!(result.is_ok());
 }

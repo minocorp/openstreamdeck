@@ -4,13 +4,13 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{config::MediaKey, keys::Hotkey};
+use crate::core::{config::MediaKey, keys::Hotkey};
 
 mod headless;
 #[cfg(target_os = "macos")]
-mod macos;
+pub mod macos;
 #[cfg(target_os = "windows")]
-mod windows;
+pub mod windows;
 
 pub use headless::Headless;
 #[cfg(target_os = "macos")]

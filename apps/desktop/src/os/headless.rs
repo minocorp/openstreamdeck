@@ -3,7 +3,7 @@ use std::process::Command;
 use image::RgbaImage;
 
 use super::{Failure, InstalledApp, Os, RunningApp};
-use crate::{config::MediaKey, keys::Hotkey};
+use crate::core::{config::MediaKey, keys::Hotkey};
 
 pub struct Headless;
 

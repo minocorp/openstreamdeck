@@ -1,13 +1,15 @@
-use std::{
-    collections::HashSet,
-    fmt, fs, io,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashSet, fmt, fs, io, path::Path};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use ts_rs::TS;
 
-use crate::{icons, keys::Hotkey};
+use crate::{
+    core::{
+        fs::{is_safe_relative_path, write_atomically},
+        keys::Hotkey,
+    },
+    media::icons,
+};
 
 pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 33250;
@@ -209,9 +211,11 @@ pub enum Invalid {
     #[error("button {0} has both an action and a folder")]
     ActionAndFolder(String),
     #[error("button {id}: {reason}")]
-    Hotkey { id: String, reason: crate::keys::Error },
+    Hotkey { id: String, reason: crate::core::keys::Error },
     #[error("button {0} uses an unknown icon")]
     UnknownIcon(String),
+    #[error("button {0} uses an invalid image path")]
+    InvalidImagePath(String),
 }
 
 impl Config {
@@ -233,8 +237,9 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Option<Config>> {
         match fs::read(path) {
             Ok(bytes) => {
-                let config: Config = serde_json::from_slice(&bytes)?;
+                let mut config: Config = serde_json::from_slice(&bytes)?;
                 config.validate()?;
+                config.normalize_hotkeys();
                 Ok(Some(config))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -245,6 +250,7 @@ impl Config {
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut config = self.clone();
         config.sort_by_slot();
+        config.normalize_hotkeys();
         let mut json = serde_json::to_vec_pretty(&config)?;
         json.push(b'\n');
         write_atomically(path, &json)
@@ -284,6 +290,26 @@ impl Config {
             })
         }
         self.profiles.iter().find_map(|profile| find(&profile.pages, id))
+    }
+
+    pub fn normalize_hotkeys(&mut self) {
+        fn walk(pages: &mut [Page]) {
+            for page in pages {
+                for button in &mut page.buttons {
+                    if let Some(Action::Hotkey { keys }) = &mut button.action
+                        && let Ok(parsed) = keys.parse::<Hotkey>()
+                    {
+                        *keys = parsed.to_string();
+                    }
+                    if let Some(folder) = &mut button.folder {
+                        walk(&mut folder.pages);
+                    }
+                }
+            }
+        }
+        for profile in &mut self.profiles {
+            walk(&mut profile.pages);
+        }
     }
 
     fn sort_by_slot(&mut self) {
@@ -369,53 +395,16 @@ fn validate_button(button: &Button) -> Result<(), Invalid> {
     if let Some(Action::Hotkey { keys }) = &button.action {
         keys.parse::<Hotkey>().map_err(|reason| Invalid::Hotkey { id: button.id.clone(), reason })?;
     }
-    if let Some(Icon::Builtin { name }) = &button.icon
-        && !icons::contains(name)
-    {
-        return Err(Invalid::UnknownIcon(button.id.clone()));
+    match &button.icon {
+        Some(Icon::Builtin { name }) if !icons::contains(name) => {
+            return Err(Invalid::UnknownIcon(button.id.clone()));
+        }
+        Some(Icon::Image { path, .. }) if !is_safe_relative_path(path) => {
+            return Err(Invalid::InvalidImagePath(button.id.clone()));
+        }
+        _ => {}
     }
     Ok(())
-}
-
-pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let suffix = format!("tmp.{}.{:016x}", std::process::id(), rand::random::<u64>());
-    let temporary = path.with_extension(suffix);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let write = (|| -> io::Result<()> {
-        let mut file = options.open(&temporary)?;
-        io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(error) = write {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    Ok(())
-}
-
-pub fn is_url(target: &str) -> bool {
-    target.contains("://") || target.starts_with("mailto:")
-}
-
-pub fn expand_home(path: &str) -> PathBuf {
-    let Some(home) = dirs::home_dir() else {
-        return PathBuf::from(path);
-    };
-    if path == "~" {
-        return home;
-    }
-    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-        Some(rest) => home.join(rest),
-        None => PathBuf::from(path),
-    }
 }
 
 #[cfg(test)]
@@ -445,7 +434,7 @@ mod tests {
     }"##;
 
     fn sample() -> Config {
-        serde_json::from_str(&SAMPLE.replace("cmd+shift+4", &format!("{}+shift+4", crate::keys::META))).unwrap()
+        serde_json::from_str(&SAMPLE.replace("cmd+shift+4", &format!("{}+shift+4", crate::core::keys::META))).unwrap()
     }
 
     #[test]
@@ -472,6 +461,19 @@ mod tests {
         assert_eq!(config.profile_for_app(Some("com.figma.Desktop")).id, "p_figma");
         assert_eq!(config.profile_for_app(Some("com.apple.finder")).id, "p_default");
         assert_eq!(config.profile_for_app(None).id, "p_default");
+    }
+
+    #[test]
+    fn loads_cross_platform_meta_hotkeys() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let other_meta = if cfg!(windows) { "cmd" } else { "win" };
+        fs::write(&path, SAMPLE.replace("cmd+shift+4", &format!("{other_meta}+shift+4"))).unwrap();
+        let loaded = Config::load(&path).unwrap().unwrap();
+        assert_eq!(
+            loaded.button("b_capture").unwrap().action,
+            Some(Action::Hotkey { keys: format!("{}+shift+4", crate::core::keys::META) })
+        );
     }
 
     #[test]
@@ -503,12 +505,18 @@ mod tests {
 
         let mut config = sample();
         config.profiles[0].pages[0].buttons[0].action =
-            Some(Action::Hotkey { keys: format!("{}+nope", crate::keys::META) });
+            Some(Action::Hotkey { keys: format!("{}+nope", crate::core::keys::META) });
         assert!(matches!(config.validate(), Err(Invalid::Hotkey { .. })));
 
         let mut config = sample();
         config.profiles[0].pages[0].buttons[0].icon = Some(Icon::Builtin { name: "nope".into() });
         assert_eq!(config.validate(), Err(Invalid::UnknownIcon("b_capture".into())));
+
+        for bad in ["../secret.png", "/etc/passwd", "~/photo.png", ""] {
+            let mut config = sample();
+            config.profiles[0].pages[0].buttons[0].icon = Some(Icon::Image { path: bad.into(), fill: false });
+            assert_eq!(config.validate(), Err(Invalid::InvalidImagePath("b_capture".into())), "{bad}");
+        }
     }
 
     #[test]

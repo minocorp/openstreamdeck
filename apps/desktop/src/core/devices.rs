@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::write_atomically;
+use crate::core::fs::write_atomically;
 
 pub const PAIRING_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
@@ -36,6 +36,17 @@ impl Devices {
         Ok(Devices { path: path.to_owned(), list })
     }
 
+    pub fn load_or_recover(path: &Path) -> anyhow::Result<Devices> {
+        match Devices::load(path) {
+            Ok(devices) => Ok(devices),
+            Err(error) => {
+                tracing::warn!("devices.json is unreadable, keeping it as devices.invalid.json: {error:#}");
+                let _ = fs::rename(path, path.with_file_name("devices.invalid.json"));
+                Ok(Devices { path: path.to_owned(), list: Vec::new() })
+            }
+        }
+    }
+
     pub fn list(&self) -> &[Device] {
         &self.list
     }
@@ -50,7 +61,10 @@ impl Devices {
             last_connected_at: Some(now()),
         };
         self.list.push(device.clone());
-        self.save()?;
+        if let Err(error) = self.save() {
+            self.list.pop();
+            return Err(error);
+        }
         Ok((device, token))
     }
 
@@ -95,13 +109,23 @@ impl Pairing {
         (code, SystemTime::now() + PAIRING_LIFETIME)
     }
 
-    pub fn redeem(&mut self, code: &str) -> bool {
-        match self.active.take() {
-            Some((code_hash, expires)) if Instant::now() < expires && code_hash == hash(code) => true,
-            other => {
-                self.active = other.filter(|(_, expires)| Instant::now() < *expires);
+    pub fn matches(&mut self, code: &str) -> bool {
+        match &self.active {
+            Some((code_hash, expires)) if Instant::now() < *expires && *code_hash == hash(code) => true,
+            Some((_, expires)) if Instant::now() >= *expires => {
+                self.active = None;
                 false
             }
+            _ => false,
+        }
+    }
+
+    pub fn redeem(&mut self, code: &str) -> bool {
+        if self.matches(code) {
+            self.active = None;
+            true
+        } else {
+            false
         }
     }
 
@@ -146,11 +170,22 @@ mod tests {
     }
 
     #[test]
+    fn recovers_corrupt_devices_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("devices.json");
+        fs::write(&path, "not valid json").unwrap();
+        let devices = Devices::load_or_recover(&path).unwrap();
+        assert!(devices.list().is_empty());
+        assert!(directory.path().join("devices.invalid.json").exists());
+    }
+
+    #[test]
     fn pairing_codes_work_once() {
         let mut pairing = Pairing::default();
         let (code, _) = pairing.start();
         assert_eq!(code.len(), 32);
         assert!(!pairing.redeem("wrong"));
+        assert!(pairing.matches(&code));
         assert!(pairing.redeem(&code));
         assert!(!pairing.redeem(&code));
     }

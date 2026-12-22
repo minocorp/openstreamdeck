@@ -5,22 +5,28 @@ use std::{
 };
 
 use mdns_sd::ServiceDaemon;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
-    app::Core,
-    discovery,
-    editor::{self, HostHooks, Picker},
-    phone,
+    core::app::Core,
+    net::{
+        discovery,
+        editor::{self, HostHooks, Picker},
+        phone,
+    },
 };
 
 pub struct Services {
     pub phone: Result<u16, std::io::Error>,
+    pub phone_port_bound: u16,
     pub editor: editor::Running,
     discovery: Option<(ServiceDaemon, String)>,
+    shutdown: CancellationToken,
 }
 
 impl Services {
     pub fn stop(&self) {
+        self.shutdown.cancel();
         if let Some((daemon, name)) = &self.discovery {
             if let Ok(done) = daemon.unregister(name) {
                 let _ = done.recv_timeout(Duration::from_secs(1));
@@ -35,11 +41,14 @@ pub async fn start(core: Arc<Core>, picker: Option<Picker>) -> std::io::Result<S
 }
 
 pub async fn start_with_hooks(core: Arc<Core>, hooks: HostHooks) -> std::io::Result<Services> {
-    let phone = TcpListener::bind((Ipv4Addr::UNSPECIFIED, core.config().port())).and_then(|listener| {
+    let shutdown = CancellationToken::new();
+    let requested_port = core.config().port();
+    let phone = TcpListener::bind((Ipv4Addr::UNSPECIFIED, requested_port)).and_then(|listener| {
         let port = listener.local_addr()?.port();
         let server = core.clone();
+        let token = shutdown.clone();
         tokio::spawn(async move {
-            if let Err(error) = phone::serve(server, listener).await {
+            if let Err(error) = phone::serve(server, listener, token).await {
                 tracing::error!("phone server stopped: {error}");
             }
         });
@@ -51,6 +60,7 @@ pub async fn start_with_hooks(core: Arc<Core>, hooks: HostHooks) -> std::io::Res
             .ok(),
         Err(_) => None,
     };
-    let editor = editor::start_with_hooks(core, *phone.as_ref().unwrap_or(&0), hooks).await?;
-    Ok(Services { phone, editor, discovery })
+    let bound = *phone.as_ref().unwrap_or(&0);
+    let editor = editor::start_with_hooks(core, bound, hooks, shutdown.clone()).await?;
+    Ok(Services { phone, phone_port_bound: requested_port, editor, discovery, shutdown })
 }

@@ -26,7 +26,7 @@ impl Lang {
     }
 
     pub fn button_not_found(self) -> &'static str {
-        self.pick("Button not found", "버튼을 찾을 수 없음")
+        self.pick("Button not found", "키를 찾을 수 없음")
     }
 
     pub fn no_action(self) -> &'static str {
@@ -55,6 +55,14 @@ impl Lang {
 
     pub fn could_not_start(self) -> &'static str {
         self.pick("Could not start", "실행하지 못함")
+    }
+
+    pub fn timed_out(self) -> &'static str {
+        self.pick("Timed out", "시간이 초과됨")
+    }
+
+    pub fn could_not_open(self) -> &'static str {
+        self.pick("Could not open item", "항목을 열지 못함")
     }
 
     pub fn phones_connected(self, count: usize) -> String {
@@ -101,7 +109,48 @@ impl Lang {
         }
     }
 
+    pub fn update_up_to_date(self, version: &str) -> String {
+        match self {
+            Lang::En => format!("OpenStreamDeck {version} is up to date."),
+            Lang::Ko => format!("OpenStreamDeck {version}은(는) 최신 버전입니다."),
+        }
+    }
+
+    pub fn update_available_prompt(self, remote: &str, current: &str) -> String {
+        match self {
+            Lang::En => format!(
+                "OpenStreamDeck {remote} is available (you have {current}).\n\nDownload and install it now? OpenStreamDeck will restart."
+            ),
+            Lang::Ko => format!(
+                "OpenStreamDeck {remote} 버전을 사용할 수 있습니다 (현재 {current}).\n\n지금 다운로드해 설치할까요? 설치 후 앱이 다시 시작됩니다."
+            ),
+        }
+    }
+
+    pub fn update_failed(self, detail: &str) -> String {
+        match self {
+            Lang::En => format!("Could not complete the update.\n\n{detail}"),
+            Lang::Ko => format!("업데이트를 완료하지 못했습니다.\n\n{detail}"),
+        }
+    }
+
     pub fn quit(self) -> &'static str {
         self.pick("Quit OpenStreamDeck", "OpenStreamDeck 종료")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_localized_messages() {
+        assert_eq!(Lang::En.phones_connected(0), "No phones connected");
+        assert_eq!(Lang::En.phones_connected(1), "1 phone connected");
+        assert_eq!(Lang::En.phones_connected(2), "2 phones connected");
+        assert_eq!(Lang::Ko.phones_connected(0), "연결된 폰 없음");
+        assert_eq!(Lang::Ko.phones_connected(2), "폰 2대 연결됨");
+        assert!(Lang::Ko.update_up_to_date("0.3.0").contains("0.3.0"));
+        assert!(Lang::En.update_available_prompt("0.4.0", "0.3.0").contains("0.4.0"));
     }
 }

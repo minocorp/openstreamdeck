@@ -109,8 +109,9 @@ impl FromStr for Hotkey {
         let key = parts.pop().filter(|k| !k.is_empty()).ok_or(Error::Empty)?.parse()?;
         let mut modifiers = Modifiers::default();
         for part in parts {
+            // Accept both "cmd" and "win" so configs stay portable between macOS and Windows.
             let slot = match part {
-                p if p == META => &mut modifiers.meta,
+                "cmd" | "win" => &mut modifiers.meta,
                 "ctrl" => &mut modifiers.ctrl,
                 "alt" => &mut modifiers.alt,
                 "shift" => &mut modifiers.shift,
@@ -149,6 +150,15 @@ mod tests {
         let hotkey = parse(&format!("{META}+shift+4")).unwrap();
         assert_eq!(hotkey.modifiers, Modifiers { meta: true, shift: true, ..Modifiers::default() });
         assert_eq!(hotkey.key, Key::Char('4'));
+    }
+
+    #[test]
+    fn accepts_both_cmd_and_win_for_cross_platform_configs() {
+        let from_cmd = parse("cmd+shift+4").unwrap();
+        let from_win = parse("win+shift+4").unwrap();
+        assert_eq!(from_cmd, from_win);
+        assert_eq!(from_cmd.to_string(), format!("{META}+shift+4"));
+        assert_eq!(parse("cmd+win+4"), Err(Error::Repeated("win".into())));
     }
 
     #[test]

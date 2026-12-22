@@ -18,13 +18,16 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast::error::RecvError, oneshot};
+use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use crate::{
-    app::{self, ConfigError, Core, DeviceInfo, Preview},
-    config::Config,
-    icons, images,
-    os::{InstalledApp, Pick, Platform, RunningApp},
+    core::{
+        app::{self, ConfigError, Core, DeviceInfo, Preview},
+        config::Config,
+    },
+    media::{icons, images},
+    os::{Pick, Platform},
 };
 
 pub const KEY_HEADER: &str = "x-editor-key";
@@ -43,6 +46,7 @@ pub type Picker = Arc<dyn Fn(Pick) -> oneshot::Receiver<Option<String>> + Send +
 pub type OpensAtLogin = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type SetOpensAtLogin = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 pub type RequestPermission = Arc<dyn Fn() + Send + Sync>;
+pub type CheckForUpdates = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct HostHooks {
@@ -50,6 +54,7 @@ pub struct HostHooks {
     pub opens_at_login: Option<OpensAtLogin>,
     pub set_opens_at_login: Option<SetOpensAtLogin>,
     pub request_permission: Option<RequestPermission>,
+    pub check_for_updates: Option<CheckForUpdates>,
     pub native_window: bool,
 }
 
@@ -95,6 +100,7 @@ pub struct EditorState {
     pub can_post_events: bool,
     pub opens_at_login: bool,
     pub native_window: bool,
+    pub available_update: Option<String>,
 }
 
 #[derive(Serialize, TS)]
@@ -158,10 +164,15 @@ pub struct Problem {
 }
 
 pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> std::io::Result<Running> {
-    start_with_hooks(core, phone_port, HostHooks { picker, ..Default::default() }).await
+    start_with_hooks(core, phone_port, HostHooks { picker, ..Default::default() }, CancellationToken::new()).await
 }
 
-pub async fn start_with_hooks(core: Arc<Core>, phone_port: u16, hooks: HostHooks) -> std::io::Result<Running> {
+pub async fn start_with_hooks(
+    core: Arc<Core>,
+    phone_port: u16,
+    hooks: HostHooks,
+    shutdown: CancellationToken,
+) -> std::io::Result<Running> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
     let key = hex::encode(rand::random::<[u8; 32]>());
@@ -173,7 +184,11 @@ pub async fn start_with_hooks(core: Arc<Core>, phone_port: u16, hooks: HostHooks
         hooks,
     };
     let app = router(editor);
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    tokio::spawn(async move {
+        if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(shutdown.cancelled_owned()).await {
+            tracing::error!("editor server stopped: {error}");
+        }
+    });
     Ok(Running { port, key })
 }
 
@@ -196,6 +211,7 @@ fn router(editor: Editor) -> Router {
         .route("/mirror", put(mirror))
         .route("/settings", put(update_settings))
         .route("/permission", post(request_permission))
+        .route("/update", post(trigger_update))
         .route("/shortcuts", get(shortcuts))
         .route_layer(middleware::from_fn_with_state(editor.clone(), require_key))
         .route("/images/{id}", get(image));
@@ -259,12 +275,16 @@ fn editor_state(editor: &Editor, config: Arc<Config>) -> EditorState {
         can_post_events: editor.core.os.can_post_events(),
         opens_at_login: editor.hooks.opens_at_login.as_ref().is_some_and(|get| get()),
         native_window: editor.hooks.native_window,
+        available_update: editor.core.available_update(),
     }
 }
 
-async fn state(State(editor): State<Editor>) -> Json<EditorState> {
+async fn state(State(editor): State<Editor>) -> Response {
     let config = editor.core.config();
-    Json(blocking(move || editor_state(&editor, config)).await)
+    match blocking(move || editor_state(&editor, config)).await {
+        Ok(state) => Json(state).into_response(),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
 async fn events(State(editor): State<Editor>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
@@ -286,12 +306,16 @@ async fn events(State(editor): State<Editor>) -> Sse<impl futures_util::Stream<I
 }
 
 async fn update_config(State(editor): State<Editor>, Json(config): Json<Config>) -> Response {
-    blocking(move || match editor.core.update_config(config) {
+    match blocking(move || match editor.core.update_config(config) {
         Ok(config) => Json(editor_state(&editor, config)).into_response(),
         Err(ConfigError::Invalid(invalid)) => problem(StatusCode::UNPROCESSABLE_ENTITY, invalid.to_string()),
         Err(ConfigError::Io(error)) => problem(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     })
     .await
+    {
+        Ok(response) => response,
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
 async fn builtin_icons() -> Response {
@@ -310,11 +334,15 @@ async fn image(State(editor): State<Editor>, Path(id): Path<String>) -> Response
 }
 
 async fn upload(State(editor): State<Editor>, body: Bytes) -> Response {
-    blocking(move || match app::store_image(&editor.core.paths.root, &body) {
+    match blocking(move || match app::store_image(&editor.core.paths.root, &body) {
         Ok((path, opaque)) => Json(Uploaded { path, opaque }).into_response(),
         Err(error) => problem(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
     })
     .await
+    {
+        Ok(response) => response,
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
 async fn devices(State(editor): State<Editor>) -> Json<Vec<DeviceInfo>> {
@@ -330,6 +358,10 @@ async fn remove_device(State(editor): State<Editor>, Path(id): Path<String>) -> 
 }
 
 async fn start_pairing(State(editor): State<Editor>) -> Response {
+    if editor.phone_port == 0 {
+        let port = editor.core.config().port();
+        return problem(StatusCode::SERVICE_UNAVAILABLE, editor.core.lang.port_in_use(port));
+    }
     let pairing = editor.core.start_pairing(editor.phone_port);
     match QrCode::new(&pairing.url) {
         Ok(code) => {
@@ -357,12 +389,18 @@ async fn pick(State(editor): State<Editor>, Json(request): Json<PickRequest>) ->
     Json(Picked { path: picker(request.kind).await.ok().flatten() }).into_response()
 }
 
-async fn running_apps(State(editor): State<Editor>) -> Json<Vec<RunningApp>> {
-    Json(blocking(move || editor.core.os.running_apps()).await)
+async fn running_apps(State(editor): State<Editor>) -> Response {
+    match blocking(move || editor.core.os.running_apps()).await {
+        Ok(apps) => Json(apps).into_response(),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
-async fn installed_apps(State(editor): State<Editor>) -> Json<Vec<InstalledApp>> {
-    Json(blocking(move || editor.core.os.installed_apps()).await)
+async fn installed_apps(State(editor): State<Editor>) -> Response {
+    match blocking(move || editor.core.os.installed_apps()).await {
+        Ok(apps) => Json(apps).into_response(),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
 #[derive(Deserialize)]
@@ -373,11 +411,11 @@ struct IconQuery {
 
 async fn app_icon(State(editor): State<Editor>, Query(query): Query<IconQuery>) -> Response {
     let size = query.size.unwrap_or(64).clamp(16, 256);
-    let png = blocking(move || editor.core.os.app_icon(&query.path, size).map(|image| images::encode(&image))).await;
-    match png {
-        Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png)
+    match blocking(move || editor.core.os.app_icon(&query.path, size).map(|image| images::encode(&image))).await {
+        Ok(Some(png)) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png)
             .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
     }
 }
 
@@ -407,11 +445,9 @@ async fn update_settings(State(editor): State<Editor>, Json(update): Json<Settin
     {
         return problem(StatusCode::INTERNAL_SERVER_ERROR, error);
     }
-    Json(EditorSettings {
-        opens_at_login: editor.hooks.opens_at_login.as_ref().is_some_and(|get| get()),
-        can_post_events: editor.core.os.can_post_events(),
-    })
-    .into_response()
+    let opens_at_login = editor.hooks.opens_at_login.as_ref().is_some_and(|get| get());
+    let can_post_events = editor.core.os.can_post_events();
+    Json(EditorSettings { opens_at_login, can_post_events }).into_response()
 }
 
 async fn request_permission(State(editor): State<Editor>) -> StatusCode {
@@ -423,14 +459,26 @@ async fn request_permission(State(editor): State<Editor>) -> StatusCode {
     }
 }
 
-async fn shortcuts(State(editor): State<Editor>) -> Json<Vec<String>> {
-    Json(blocking(move || editor.core.os.shortcuts()).await)
+async fn trigger_update(State(editor): State<Editor>) -> StatusCode {
+    if let Some(check) = &editor.hooks.check_for_updates {
+        check();
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_IMPLEMENTED
+    }
+}
+
+async fn shortcuts(State(editor): State<Editor>) -> Response {
+    match blocking(move || editor.core.os.shortcuts()).await {
+        Ok(list) => Json(list).into_response(),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
 fn problem(status: StatusCode, error: String) -> Response {
     (status, Json(Problem { error })).into_response()
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work).await.expect("editor work does not panic")
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(work).await.map_err(|error| format!("worker failed: {error}"))
 }

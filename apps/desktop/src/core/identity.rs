@@ -3,7 +3,7 @@ use std::{fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::write_atomically;
+use crate::core::fs::write_atomically;
 
 pub struct Identity {
     pub id: String,
@@ -21,26 +21,28 @@ struct Stored {
 impl Identity {
     pub fn load_or_create(path: &Path) -> anyhow::Result<Identity> {
         match fs::read(path) {
-            Ok(bytes) => {
-                let stored: Stored = serde_json::from_slice(&bytes)?;
-                Ok(Identity {
-                    id: stored.id,
-                    certificate: hex::decode(stored.certificate)?,
-                    private_key: hex::decode(stored.private_key)?,
-                })
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let identity = Identity::generate()?;
-                let stored = Stored {
-                    id: identity.id.clone(),
-                    certificate: hex::encode(&identity.certificate),
-                    private_key: hex::encode(&identity.private_key),
-                };
-                write_atomically(path, &serde_json::to_vec_pretty(&stored)?)?;
-                Ok(identity)
-            }
+            Ok(bytes) => match parse(&bytes) {
+                Ok(identity) => Ok(identity),
+                Err(error) => {
+                    tracing::warn!("identity.json is unreadable, keeping it as identity.invalid.json: {error:#}");
+                    let _ = fs::rename(path, path.with_file_name("identity.invalid.json"));
+                    Self::create_and_save(path)
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::create_and_save(path),
             Err(error) => Err(error.into()),
         }
+    }
+
+    fn create_and_save(path: &Path) -> anyhow::Result<Identity> {
+        let identity = Identity::generate()?;
+        let stored = Stored {
+            id: identity.id.clone(),
+            certificate: hex::encode(&identity.certificate),
+            private_key: hex::encode(&identity.private_key),
+        };
+        write_atomically(path, &serde_json::to_vec_pretty(&stored)?)?;
+        Ok(identity)
     }
 
     fn generate() -> anyhow::Result<Identity> {
@@ -55,6 +57,15 @@ impl Identity {
     pub fn fingerprint(&self) -> String {
         hex::encode(Sha256::digest(&self.certificate))
     }
+}
+
+fn parse(bytes: &[u8]) -> anyhow::Result<Identity> {
+    let stored: Stored = serde_json::from_slice(bytes)?;
+    Ok(Identity {
+        id: stored.id,
+        certificate: hex::decode(stored.certificate)?,
+        private_key: hex::decode(stored.private_key)?,
+    })
 }
 
 #[cfg(test)]
@@ -76,5 +87,15 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn recovers_corrupt_identity_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("identity.json");
+        fs::write(&path, "corrupt").unwrap();
+        let created = Identity::load_or_create(&path).unwrap();
+        assert_eq!(created.id.len(), 32);
+        assert!(directory.path().join("identity.invalid.json").exists());
     }
 }

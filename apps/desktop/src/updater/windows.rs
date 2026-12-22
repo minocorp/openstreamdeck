@@ -2,7 +2,7 @@ use std::{
     ffi::{OsStr, c_void},
     fs,
     os::windows::ffi::OsStrExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Arc, Mutex,
@@ -22,18 +22,22 @@ use windows::{
         URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen,
         WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest,
+        WinHttpSendRequest, WinHttpSetTimeouts,
     },
     core::{PCWSTR, PWSTR, w},
 };
 
+use crate::{host::i18n::Lang, os::windows::message_box, updater::version::Version};
+
 const FEED_URL: &str = "https://github.com/minocorp/openstreamdeck/releases/latest/download/windows-update.json";
-/// Same Ed25519 public key as `SUPublicEDKey` in `apps/desktop/macos/Info.plist`.
-const PUBLIC_ED25519_KEY: &str = "GmGVxSnRg97NtA/STTYKEN+WZK212HkYDHdpx9q+10g=";
+/// Single source of truth: extracted at build time from `SUPublicEDKey` in `apps/desktop/macos/Info.plist`.
+const PUBLIC_ED25519_KEY: &str = env!("OSD_PUBLIC_ED25519_KEY");
 const INITIAL_DELAY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_INSTALLER_BYTES: usize = 128 * 1024 * 1024;
+const INSTALLER_PREFIX: &str = "OpenStreamDeck-";
+const INSTALLER_SUFFIX: &str = "-setup.exe";
 
 #[derive(Clone, Debug, Deserialize)]
 struct Manifest {
@@ -56,10 +60,11 @@ struct Pending {
 }
 
 struct Shared {
+    lang: Lang,
     pending: Mutex<Option<Pending>>,
     busy: AtomicBool,
     on_update: Box<dyn Fn(Option<String>) + Send + Sync>,
-    on_quit: Box<dyn Fn() + Send + Sync>,
+    on_install_quit: Box<dyn Fn(Option<PathBuf>) + Send + Sync>,
 }
 
 pub struct Updater {
@@ -69,23 +74,26 @@ pub struct Updater {
 impl Updater {
     /// Runs only from an installed copy (next to Inno Setup's uninstaller), so `cargo run` dev builds skip updates.
     pub fn start(
+        lang: Lang,
         on_update: impl Fn(Option<String>) + Send + Sync + 'static,
-        on_quit: impl Fn() + Send + Sync + 'static,
+        on_install_quit: impl Fn(Option<PathBuf>) + Send + Sync + 'static,
     ) -> Option<Updater> {
+        cleanup_stale_installers();
         if !is_installed_build() {
             return None;
         }
         let shared = Arc::new(Shared {
+            lang,
             pending: Mutex::new(None),
             busy: AtomicBool::new(false),
             on_update: Box::new(on_update),
-            on_quit: Box::new(on_quit),
+            on_install_quit: Box::new(on_install_quit),
         });
         let background = shared.clone();
         thread::spawn(move || {
             thread::sleep(INITIAL_DELAY);
             loop {
-                check_once(&background);
+                let _ = check_once(&background);
                 thread::sleep(CHECK_INTERVAL);
             }
         });
@@ -98,22 +106,73 @@ impl Updater {
         }
         let shared = self.shared.clone();
         thread::spawn(move || {
-            let result = (|| -> anyhow::Result<()> {
-                let pending = shared.pending.lock().unwrap().clone().or_else(|| check_once(&shared));
-                if let Some(pending) = pending {
-                    install(&pending)?;
+            let outcome = (|| -> anyhow::Result<Option<PathBuf>> {
+                let pending = match shared.pending.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+                    Some(pending) => Some(pending),
+                    None => check_once(&shared)?,
+                };
+                let Some(pending) = pending else {
                     (shared.on_update)(None);
-                    (shared.on_quit)();
-                } else {
-                    (shared.on_update)(None);
+                    message_box(
+                        "OpenStreamDeck",
+                        &shared.lang.update_up_to_date(env!("CARGO_PKG_VERSION")),
+                        false,
+                        false,
+                    );
+                    return Ok(None);
+                };
+                let confirmed = message_box(
+                    "OpenStreamDeck",
+                    &shared.lang.update_available_prompt(&pending.version, env!("CARGO_PKG_VERSION")),
+                    true,
+                    false,
+                );
+                if !confirmed {
+                    return Ok(None);
                 }
-                Ok(())
+                let installer_path = download_and_verify(&pending)?;
+                (shared.on_update)(None);
+                Ok(Some(installer_path))
             })();
-            if let Err(error) = result {
-                tracing::warn!("update failed: {error:#}");
+            match outcome {
+                Ok(Some(installer_path)) => {
+                    // Hand the verified installer path back to the host loop so it releases AppMutex and stops
+                    // services before launching the silent Inno Setup installer.
+                    (shared.on_install_quit)(Some(installer_path));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!("update failed: {error:#}");
+                    message_box("OpenStreamDeck", &shared.lang.update_failed(&error.to_string()), false, true);
+                }
             }
             shared.busy.store(false, Ordering::Release);
         });
+    }
+}
+
+/// Launches a previously verified silent installer after services and the single-instance mutex have been released.
+pub fn spawn_installer(path: &Path) -> anyhow::Result<()> {
+    Command::new(path)
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
+        .spawn()
+        .context("could not start installer")?;
+    Ok(())
+}
+
+fn cleanup_stale_installers() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && name.starts_with(INSTALLER_PREFIX)
+            && name.ends_with(INSTALLER_SUFFIX)
+        {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -127,22 +186,22 @@ fn is_installed_build() -> bool {
         .unwrap_or(false)
 }
 
-fn check_once(shared: &Shared) -> Option<Pending> {
+fn check_once(shared: &Shared) -> anyhow::Result<Option<Pending>> {
     match fetch_pending() {
         Ok(Some(pending)) => {
             let version = pending.version.clone();
-            *shared.pending.lock().unwrap() = Some(pending.clone());
+            *shared.pending.lock().unwrap_or_else(|p| p.into_inner()) = Some(pending.clone());
             (shared.on_update)(Some(version));
-            Some(pending)
+            Ok(Some(pending))
         }
         Ok(None) => {
-            *shared.pending.lock().unwrap() = None;
+            *shared.pending.lock().unwrap_or_else(|p| p.into_inner()) = None;
             (shared.on_update)(None);
-            None
+            Ok(None)
         }
         Err(error) => {
             tracing::warn!("update check failed: {error:#}");
-            None
+            Err(error)
         }
     }
 }
@@ -150,8 +209,8 @@ fn check_once(shared: &Shared) -> Option<Pending> {
 fn fetch_pending() -> anyhow::Result<Option<Pending>> {
     let bytes = http_get(FEED_URL, MAX_MANIFEST_BYTES)?;
     let manifest: Manifest = serde_json::from_slice(&bytes).context("invalid windows-update.json")?;
-    let current = parse_version(env!("CARGO_PKG_VERSION")).context("invalid package version")?;
-    let remote = parse_version(&manifest.version).context("invalid remote version")?;
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).context("invalid package version")?;
+    let remote = Version::parse(&manifest.version).context("invalid remote version")?;
     if remote <= current {
         return Ok(None);
     }
@@ -159,23 +218,18 @@ fn fetch_pending() -> anyhow::Result<Option<Pending>> {
     Ok(artifact.map(|artifact| Pending { version: manifest.version, artifact }))
 }
 
-fn install(pending: &Pending) -> anyhow::Result<()> {
+fn download_and_verify(pending: &Pending) -> anyhow::Result<PathBuf> {
     if !pending.artifact.url.starts_with("https://") {
         bail!("update URL must use HTTPS");
     }
     let installer = http_get(&pending.artifact.url, MAX_INSTALLER_BYTES)?;
     verify_artifact(&installer, &pending.artifact.sha256, &pending.artifact.signature, PUBLIC_ED25519_KEY)?;
-
     let path = temp_installer_path(&pending.version);
     fs::write(&path, &installer).context("could not write installer")?;
-    Command::new(&path)
-        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
-        .spawn()
-        .context("could not start installer")?;
-    Ok(())
+    Ok(path)
 }
 
-fn verify_artifact(
+pub fn verify_artifact(
     bytes: &[u8],
     expected_sha256: &str,
     signature_b64: &str,
@@ -199,16 +253,7 @@ fn verify_artifact(
 
 fn temp_installer_path(version: &str) -> PathBuf {
     let clean: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
-    std::env::temp_dir().join(format!("OpenStreamDeck-{clean}-setup.exe"))
-}
-
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    let core = text.trim().strip_prefix('v').unwrap_or(text.trim()).split('-').next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next().unwrap_or("0").parse().ok()?;
-    Some((major, minor, patch))
+    std::env::temp_dir().join(format!("{INSTALLER_PREFIX}{clean}{INSTALLER_SUFFIX}"))
 }
 
 struct WinHttpHandle(*mut c_void);
@@ -231,6 +276,7 @@ fn http_get(url: &str, max_bytes: usize) -> anyhow::Result<Vec<u8>> {
     if session.0.is_null() {
         bail!("WinHttpOpen failed");
     }
+    let _ = unsafe { WinHttpSetTimeouts(session.0, 10_000, 10_000, 30_000, 30_000) };
 
     let host_wide = to_wide(&host);
     let connection = WinHttpHandle(unsafe { WinHttpConnect(session.0, PCWSTR(host_wide.as_ptr()), port, 0) });
@@ -333,11 +379,31 @@ fn to_wide(text: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     #[test]
-    fn compares_semver_versions() {
-        assert!(parse_version("0.3.0") > parse_version("0.2.0"));
-        assert!(parse_version("v1.0.0") > parse_version("0.9.9"));
-        assert_eq!(parse_version("0.2.0"), parse_version("v0.2.0"));
+    fn verifies_ed25519_and_sha256_artifacts() {
+        let payload = b"installer binary bytes";
+        let keypair = Ed25519KeyPair::generate().unwrap();
+        let pub_b64 = base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(keypair.sign(payload).as_ref());
+        let sha256 = hex::encode(Sha256::digest(payload));
+
+        verify_artifact(payload, &sha256, &sig_b64, &pub_b64).unwrap();
+        assert!(verify_artifact(b"tampered", &sha256, &sig_b64, &pub_b64).is_err());
+        assert!(verify_artifact(payload, &"0".repeat(64), &sig_b64, &pub_b64).is_err());
+        assert!(verify_artifact(payload, &sha256, "AAAA", &pub_b64).is_err());
+    }
+
+    #[test]
+    fn sanitizes_temp_installer_path_and_cracks_https_urls() {
+        let path = temp_installer_path("../0.4.0-rc.1");
+        assert_eq!(path.file_name().unwrap(), "OpenStreamDeck-..0.4.0-rc.1-setup.exe");
+        let (host, port, url_path, secure) =
+            crack_url("https://github.com/minocorp/openstreamdeck/releases/download/v0.4.0/setup.exe?raw=1").unwrap();
+        assert_eq!(host, "github.com");
+        assert_eq!(port, 443);
+        assert_eq!(url_path, "/minocorp/openstreamdeck/releases/download/v0.4.0/setup.exe?raw=1");
+        assert!(secure);
     }
 }

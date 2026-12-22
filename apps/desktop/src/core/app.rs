@@ -4,7 +4,7 @@ use std::{
     net::{IpAddr, Ipv4Addr},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::UNIX_EPOCH,
@@ -17,14 +17,17 @@ use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use crate::{
-    actions,
-    config::{self, Config, Invalid},
-    devices::{Device, Devices, Pairing},
-    i18n::Lang,
-    identity::Identity,
-    images::{Image, Renderer, Source},
+    core::{
+        actions,
+        config::{self, Config, Invalid},
+        devices::{Device, Devices, Pairing},
+        fs::write_atomically,
+        identity::Identity,
+    },
+    host::i18n::Lang,
+    media::images::{self, Image, Renderer, Source},
+    net::proto::{self, hello::Credential, rejected::Reason},
     os::Os,
-    proto::{self, hello::Credential, rejected::Reason},
 };
 
 pub struct Paths {
@@ -50,6 +53,10 @@ impl Paths {
 
     pub fn images(&self) -> PathBuf {
         self.root.join("images")
+    }
+
+    pub fn webview(&self) -> PathBuf {
+        self.root.join("webview")
     }
 }
 
@@ -86,11 +93,9 @@ pub struct DeviceInfo {
     pub connected: bool,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
+#[derive(Clone, Debug)]
 pub struct PairingInfo {
     pub url: String,
-    #[ts(type = "number")]
     pub expires_at: u64,
 }
 
@@ -101,12 +106,23 @@ pub enum EditorEvent {
     DevicesChanged { devices: Vec<DeviceInfo> },
     ActiveProfileChanged { profile_id: String, front_app: Option<String> },
     ButtonPressed { button_id: String, ok: bool, error: Option<String> },
+    SettingsChanged { opens_at_login: bool, can_post_events: bool },
+    UpdateAvailable { version: Option<String> },
 }
 
 struct State {
     config: Arc<Config>,
     front_app: Option<String>,
     preview_profile: Option<String>,
+    generation: u64,
+}
+
+#[derive(Clone)]
+struct RenderSnapshot {
+    config: Arc<Config>,
+    front_app: Option<String>,
+    preview_profile: Option<String>,
+    generation: u64,
 }
 
 pub struct Core {
@@ -115,14 +131,21 @@ pub struct Core {
     pub identity: Identity,
     pub desktop_name: String,
     pub paths: Paths,
+    config_write: Mutex<()>,
     state: Mutex<State>,
+    published_generation: AtomicU64,
     shown: watch::Sender<Arc<Shown>>,
     sessions: watch::Sender<Vec<Session>>,
     events: broadcast::Sender<EditorEvent>,
     devices: Mutex<Devices>,
     pairing: Mutex<Pairing>,
+    available_update: Mutex<Option<String>>,
     renderer: Renderer,
     next_session: AtomicU64,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Core {
@@ -137,64 +160,124 @@ impl Core {
             }
             Err(error) => {
                 tracing::warn!("config.json is unreadable, keeping it as config.invalid.json: {error:#}");
-                fs::rename(paths.config(), paths.root.join("config.invalid.json"))?;
+                let _ = fs::rename(paths.config(), paths.root.join("config.invalid.json"));
                 let config = Config::new(lang.default_profile());
                 config.save(&paths.config())?;
                 config
             }
         };
+        images::gc_unused_images(&paths.images(), &config);
         let core = Arc::new(Core {
             lang,
             identity: Identity::load_or_create(&paths.identity())?,
-            devices: Mutex::new(Devices::load(&paths.devices())?),
+            devices: Mutex::new(Devices::load_or_recover(&paths.devices())?),
             desktop_name: os.computer_name(),
             renderer: Renderer::new(os.clone()),
             os,
             paths,
-            state: Mutex::new(State { config: Arc::new(config), front_app: None, preview_profile: None }),
+            config_write: Mutex::new(()),
+            state: Mutex::new(State {
+                config: Arc::new(config),
+                front_app: None,
+                preview_profile: None,
+                generation: 1,
+            }),
+            published_generation: AtomicU64::new(0),
             shown: watch::Sender::new(Arc::default()),
             sessions: watch::Sender::new(Vec::new()),
             events: broadcast::channel(64).0,
             pairing: Mutex::default(),
+            available_update: Mutex::new(None),
             next_session: AtomicU64::new(1),
         });
-        core.publish(&core.state.lock().unwrap());
+        let snapshot = core.snapshot();
+        core.publish_snapshot(snapshot);
         Ok(core)
     }
 
     pub fn config(&self) -> Arc<Config> {
-        self.state.lock().unwrap().config.clone()
+        lock(&self.state).config.clone()
     }
 
-    pub fn update_config(&self, config: Config) -> Result<Arc<Config>, ConfigError> {
+    pub fn update_config(&self, mut config: Config) -> Result<Arc<Config>, ConfigError> {
         config.validate()?;
+        config.normalize_hotkeys();
+        // Serialize disk persistence and state update so concurrent PUT /api/config requests cannot diverge.
+        let _write_guard = lock(&self.config_write);
         config.save(&self.paths.config())?;
         let config = Arc::new(config);
-        let mut state = self.state.lock().unwrap();
-        state.config = config.clone();
-        self.publish(&state);
+        let snapshot = {
+            let mut state = lock(&self.state);
+            state.config = config.clone();
+            state.generation += 1;
+            RenderSnapshot {
+                config: state.config.clone(),
+                front_app: state.front_app.clone(),
+                preview_profile: state.preview_profile.clone(),
+                generation: state.generation,
+            }
+        };
+        self.publish_snapshot(snapshot);
         self.renderer.retain(&self.sources(&config));
+        images::gc_unused_images_after_save(&self.paths.images(), &config);
         Ok(config)
     }
 
     pub fn set_front_app(&self, bundle_id: Option<String>) {
-        let mut state = self.state.lock().unwrap();
-        if state.front_app != bundle_id {
+        let snapshot = {
+            let mut state = lock(&self.state);
+            if state.front_app == bundle_id {
+                return;
+            }
             state.front_app = bundle_id;
-            self.publish(&state);
-        }
+            state.generation += 1;
+            RenderSnapshot {
+                config: state.config.clone(),
+                front_app: state.front_app.clone(),
+                preview_profile: state.preview_profile.clone(),
+                generation: state.generation,
+            }
+        };
+        self.publish_snapshot(snapshot);
     }
 
     pub fn set_preview_profile(&self, profile_id: Option<String>) {
-        let mut state = self.state.lock().unwrap();
-        if state.preview_profile != profile_id {
+        let snapshot = {
+            let mut state = lock(&self.state);
+            if state.preview_profile == profile_id {
+                return;
+            }
             state.preview_profile = profile_id;
-            self.publish(&state);
-        }
+            state.generation += 1;
+            RenderSnapshot {
+                config: state.config.clone(),
+                front_app: state.front_app.clone(),
+                preview_profile: state.preview_profile.clone(),
+                generation: state.generation,
+            }
+        };
+        self.publish_snapshot(snapshot);
     }
 
     pub fn active_profile_id(&self) -> String {
         self.shown.borrow().profile.id.clone()
+    }
+
+    pub fn available_update(&self) -> Option<String> {
+        lock(&self.available_update).clone()
+    }
+
+    pub fn set_available_update(&self, version: Option<String>) {
+        let mut slot = lock(&self.available_update);
+        if *slot != version {
+            *slot = version.clone();
+            drop(slot);
+            let _ = self.events.send(EditorEvent::UpdateAvailable { version });
+        }
+    }
+
+    pub fn notify_settings_changed(&self, opens_at_login: bool, can_post_events: bool) {
+        let _ = self.events.send(EditorEvent::SettingsChanged { opens_at_login, can_post_events });
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<EditorEvent> {
@@ -203,11 +286,6 @@ impl Core {
 
     fn emit_devices(&self) {
         let _ = self.events.send(EditorEvent::DevicesChanged { devices: self.devices() });
-    }
-
-    pub fn refresh_images(&self) {
-        self.renderer.refresh();
-        self.publish(&self.state.lock().unwrap());
     }
 
     pub fn shown(&self) -> watch::Receiver<Arc<Shown>> {
@@ -229,7 +307,7 @@ impl Core {
     }
 
     pub fn start_pairing(&self, port: u16) -> PairingInfo {
-        let (code, expires) = self.pairing.lock().unwrap().start();
+        let (code, expires) = lock(&self.pairing).start();
         let hosts: Vec<String> = local_addresses().iter().map(ToString::to_string).collect();
         PairingInfo {
             url: format!(
@@ -243,25 +321,31 @@ impl Core {
     }
 
     pub fn cancel_pairing(&self) {
-        self.pairing.lock().unwrap().cancel();
+        lock(&self.pairing).cancel();
     }
 
     pub fn admit(&self, hello: &proto::Hello) -> Result<(Device, String), Reason> {
         let name = hello.device_name.trim();
         match &hello.credential {
-            Some(Credential::Token(token)) => match self.devices.lock().unwrap().authenticate(token, name) {
+            Some(Credential::Token(token)) => match lock(&self.devices).authenticate(token, name) {
                 Ok(Some(device)) => Ok((device, String::new())),
                 _ => Err(Reason::TokenInvalid),
             },
-            Some(Credential::PairingCode(code)) if self.pairing.lock().unwrap().redeem(code) => {
+            Some(Credential::PairingCode(code)) => {
+                // Keep the pairing code intact if saving devices.json fails.
+                let mut pairing = lock(&self.pairing);
+                if !pairing.matches(code) {
+                    return Err(Reason::PairingCodeInvalid);
+                }
                 let name = if name.is_empty() { "Phone" } else { name };
-                let result = self.devices.lock().unwrap().pair(name).map_err(|_| Reason::PairingCodeInvalid);
+                let result = lock(&self.devices).pair(name).map_err(|_| Reason::Unspecified);
                 if result.is_ok() {
+                    pairing.redeem(code);
+                    drop(pairing);
                     self.emit_devices();
                 }
                 result
             }
-            Some(Credential::PairingCode(_)) => Err(Reason::PairingCodeInvalid),
             None => Err(Reason::Unspecified),
         }
     }
@@ -269,9 +353,7 @@ impl Core {
     pub fn devices(&self) -> Vec<DeviceInfo> {
         let connected: HashSet<String> =
             self.sessions.borrow().iter().map(|session| session.device_id.clone()).collect();
-        self.devices
-            .lock()
-            .unwrap()
+        lock(&self.devices)
             .list()
             .iter()
             .map(|device| DeviceInfo {
@@ -285,7 +367,7 @@ impl Core {
     }
 
     pub fn remove_device(&self, id: &str) -> std::io::Result<bool> {
-        let removed = self.devices.lock().unwrap().remove(id)?;
+        let removed = lock(&self.devices).remove(id)?;
         for session in self.sessions.borrow().iter().filter(|session| session.device_id == id) {
             session.closed.cancel();
         }
@@ -332,15 +414,26 @@ impl Core {
         actions::run_with_output(self.os.clone(), self.lang, button).await
     }
 
-    fn publish(&self, state: &State) {
-        let profile = state
+    fn snapshot(&self) -> RenderSnapshot {
+        let state = lock(&self.state);
+        RenderSnapshot {
+            config: state.config.clone(),
+            front_app: state.front_app.clone(),
+            preview_profile: state.preview_profile.clone(),
+            generation: state.generation,
+        }
+    }
+
+    /// Renders the active profile outside `self.state` and commits only if no newer generation superseded it.
+    fn publish_snapshot(&self, snapshot: RenderSnapshot) {
+        let profile = snapshot
             .preview_profile
             .as_deref()
-            .and_then(|id| state.config.profile(id))
-            .unwrap_or_else(|| state.config.profile_for_app(state.front_app.as_deref()));
+            .and_then(|id| snapshot.config.profile(id))
+            .unwrap_or_else(|| snapshot.config.profile_for_app(snapshot.front_app.as_deref()));
         let profile_id = profile.id.clone();
         let mut images = HashMap::new();
-        let grid = state.config.grid;
+        let grid = snapshot.config.grid;
         let shown = Shown {
             profile: proto::Profile {
                 id: profile.id.clone(),
@@ -351,19 +444,33 @@ impl Core {
             images,
         };
         let mut profile_changed = false;
-        self.shown.send_if_modified(|current| {
-            let changed = current.profile != shown.profile || current.grid != shown.grid;
-            if current.profile.id != shown.profile.id {
-                profile_changed = true;
+        let committed = {
+            let current_gen = self.published_generation.load(Ordering::Acquire);
+            if snapshot.generation < current_gen {
+                false
+            } else {
+                // Serialize watch updates against generation advancement.
+                let state = lock(&self.state);
+                if snapshot.generation < state.generation {
+                    false
+                } else {
+                    self.published_generation.store(snapshot.generation, Ordering::Release);
+                    self.shown.send_if_modified(|current| {
+                        let changed = current.profile != shown.profile || current.grid != shown.grid;
+                        if current.profile.id != shown.profile.id {
+                            profile_changed = true;
+                        }
+                        if changed {
+                            *current = Arc::new(shown);
+                        }
+                        changed
+                    });
+                    true
+                }
             }
-            if changed {
-                *current = Arc::new(shown);
-            }
-            changed
-        });
-        if profile_changed {
-            let _ =
-                self.events.send(EditorEvent::ActiveProfileChanged { profile_id, front_app: state.front_app.clone() });
+        };
+        if committed && profile_changed {
+            let _ = self.events.send(EditorEvent::ActiveProfileChanged { profile_id, front_app: snapshot.front_app });
         }
     }
 
@@ -424,7 +531,7 @@ pub enum ConfigError {
     Io(#[from] std::io::Error),
 }
 
-fn for_each_button<'a>(config: &'a Config, visit: &mut impl FnMut(&'a config::Button)) {
+pub fn for_each_button<'a>(config: &'a Config, visit: &mut impl FnMut(&'a config::Button)) {
     fn walk<'a>(pages: &'a [config::Page], visit: &mut impl FnMut(&'a config::Button)) {
         for button in pages.iter().flat_map(|page| &page.buttons) {
             visit(button);
@@ -458,12 +565,31 @@ pub fn local_addresses() -> Vec<Ipv4Addr> {
 
 /// Keeps an uploaded picture under images/ and says whether it is opaque, which makes it cover its key by default.
 pub fn store_image(root: &Path, bytes: &[u8]) -> anyhow::Result<(String, bool)> {
-    let (png, opaque) = crate::images::normalize(bytes)?;
-    let name = format!("{}.png", crate::images::content_id(&png));
+    let (png, opaque) = images::normalize(bytes)?;
+    let name = format!("{}.png", images::content_id(&png));
     let relative = format!("images/{name}");
     let path = root.join(&relative);
     if !path.exists() {
-        config::write_atomically(&path, &png)?;
+        write_atomically(&path, &png)?;
     }
     Ok((relative, opaque))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::os::Headless;
+
+    #[test]
+    fn recovers_corrupt_config_and_gcs_unused_images() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("images")).unwrap();
+        fs::write(dir.path().join("config.json"), "broken").unwrap();
+        fs::write(dir.path().join("images/orphan.png"), b"old").unwrap();
+
+        let core = Core::open(Paths { root: dir.path().to_owned() }, Lang::En, Arc::new(Headless)).unwrap();
+        assert_eq!(core.config().profiles.len(), 1);
+        assert!(dir.path().join("config.invalid.json").exists());
+        assert!(!dir.path().join("images/orphan.png").exists());
+    }
 }

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::LazyLock};
 
 static ICONS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../assets/phosphor-fill.json")).expect("bundled icons are valid JSON")
+    serde_json::from_str(include_str!("../../assets/phosphor-fill.json")).expect("bundled icons are valid JSON")
 });
 
 pub fn all() -> &'static BTreeMap<String, String> {

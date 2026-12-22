@@ -1,18 +1,27 @@
 use std::{
     collections::{HashMap, HashSet},
+    fs,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, SystemTime},
 };
 
 use bytes::Bytes;
-use image::{ImageFormat, ImageReader, Rgb, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder,
+    imageops, metadata::Orientation,
+};
 use resvg::{tiny_skia, usvg};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::{Action, Button, Icon, expand_home, is_url},
-    contrast, icons,
+    core::{
+        app::for_each_button,
+        config::{Action, Button, Config, Icon},
+        fs::{expand_home, is_safe_relative_path, is_url},
+    },
+    media::{contrast, icons},
     os::Os,
 };
 
@@ -23,6 +32,9 @@ pub const EMOJI: u32 = 368;
 /// DeckColor.key on the phone, put behind the transparent parts of an image that covers a key.
 pub const KEY_COLOR: u32 = 0x1F1F1F;
 const JPEG_QUALITY: u8 = 85;
+const MAX_DECODE_SIDE: u32 = 8192;
+const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
+const GC_UPLOAD_GRACE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -59,11 +71,10 @@ impl Source {
                 _ => None,
             },
             Icon::Image { path, fill } => {
-                let path = expand_home(path);
-                Some(Source::File {
-                    path: if path.is_absolute() { path } else { root.join(path) },
-                    cover: fill.then_some(matte),
-                })
+                if !is_safe_relative_path(path) {
+                    return None;
+                }
+                Some(Source::File { path: root.join(path), cover: fill.then_some(matte) })
             }
         }
     }
@@ -79,7 +90,11 @@ pub struct Image {
 
 pub struct Renderer {
     os: Arc<dyn Os>,
-    cache: Mutex<HashMap<Source, Option<Image>>>,
+    cache: Mutex<HashMap<Source, Image>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Renderer {
@@ -88,30 +103,32 @@ impl Renderer {
     }
 
     pub fn image(&self, source: &Source) -> Option<Image> {
-        if let Some(cached) = self.cache.lock().unwrap().get(source) {
-            return cached.clone();
+        if let Some(cached) = lock(&self.cache).get(source) {
+            return Some(cached.clone());
         }
+        // Only cache successful renders so transient missing files or app icon lookups recover automatically.
         let image = render(source, self.os.as_ref()).map(|pixels| {
             let (data, media_type, covers) = match pixels {
                 Pixels::Icon(icon) => (encode(&icon), "image/png", false),
                 Pixels::Cover(cover) => (encode_jpeg(&cover), "image/jpeg", true),
             };
             Image { id: content_id(&data), data: Bytes::from(data), media_type, covers }
-        });
-        self.cache.lock().unwrap().insert(source.clone(), image.clone());
-        image
+        })?;
+        lock(&self.cache).insert(source.clone(), image.clone());
+        Some(image)
     }
 
     pub fn find(&self, id: &str) -> Option<Image> {
-        self.cache.lock().unwrap().values().flatten().find(|image| image.id == id).cloned()
+        lock(&self.cache).values().find(|image| image.id == id).cloned()
     }
 
     pub fn retain(&self, sources: &HashSet<Source>) {
-        self.cache.lock().unwrap().retain(|source, _| sources.contains(source));
+        lock(&self.cache).retain(|source, _| sources.contains(source));
     }
 
+    #[cfg(test)]
     pub fn refresh(&self) {
-        self.cache.lock().unwrap().clear();
+        lock(&self.cache).clear();
     }
 }
 
@@ -119,9 +136,71 @@ pub fn content_id(bytes: &[u8]) -> String {
     hex::encode(&Sha256::digest(bytes)[..16])
 }
 
-/// An uploaded picture as PNG, its short side no longer than needed to cover a key.
+/// Removes unreferenced uploaded images from `images_dir` on startup (and stale ones after config saves).
+pub fn gc_unused_images(images_dir: &Path, config: &Config) {
+    gc_unused_images_with_grace(images_dir, config, Duration::ZERO);
+}
+
+pub fn gc_unused_images_after_save(images_dir: &Path, config: &Config) {
+    gc_unused_images_with_grace(images_dir, config, GC_UPLOAD_GRACE);
+}
+
+fn gc_unused_images_with_grace(images_dir: &Path, config: &Config, grace: Duration) {
+    let mut referenced = HashSet::new();
+    for_each_button(config, &mut |button| {
+        if let Some(Icon::Image { path, .. }) = &button.icon
+            && let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str())
+        {
+            referenced.insert(name.to_owned());
+        }
+    });
+    let Ok(entries) = fs::read_dir(images_dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if referenced.contains(name) || name.contains(".tmp.") {
+            continue;
+        }
+        if !grace.is_zero()
+            && let Ok(meta) = entry.metadata()
+            && let Ok(modified) = meta.modified()
+            && now.duration_since(modified).unwrap_or_default() < grace
+        {
+            continue;
+        }
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE);
+    limits.max_image_height = Some(MAX_DECODE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits
+}
+
+fn decode_oriented(bytes: &[u8]) -> image::ImageResult<RgbaImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(decode_limits());
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut dynamic = DynamicImage::from_decoder(decoder)?;
+    dynamic.apply_orientation(orientation);
+    Ok(dynamic.into_rgba8())
+}
+
+/// An uploaded picture as PNG, oriented per EXIF and scaled so its short side is no longer than needed to cover a key.
 pub fn normalize(bytes: &[u8]) -> image::ImageResult<(Vec<u8>, bool)> {
-    let picture = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.decode()?.into_rgba8();
+    let picture = decode_oriented(bytes)?;
     let short = picture.width().min(picture.height());
     let picture = if short > SIZE { scale(&picture, f64::from(SIZE) / f64::from(short)) } else { picture };
     let opaque = picture.pixels().all(|pixel| pixel[3] == u8::MAX);
@@ -141,6 +220,9 @@ fn render(source: &Source, os: &dyn Os) -> Option<Pixels> {
         Source::Emoji(text) => os.emoji(text, EMOJI).map(|emoji| Pixels::Icon(place(&emoji))),
         Source::AppIcon { target, matte } => {
             let icon = os.key_app_icon(target, SIZE)?;
+            if icon.image.width() == 0 || icon.image.height() == 0 {
+                return None;
+            }
             Some(if icon.covers {
                 let short = icon.image.width().min(icon.image.height());
                 Pixels::Cover(flatten(&center_square(&icon.image, short), *matte))
@@ -149,7 +231,11 @@ fn render(source: &Source, os: &dyn Os) -> Option<Pixels> {
             })
         }
         Source::File { path, cover } => {
-            let picture = image::open(path).ok()?.into_rgba8();
+            let bytes = fs::read(path).ok()?;
+            let picture = decode_oriented(&bytes).ok()?;
+            if picture.width() == 0 || picture.height() == 0 {
+                return None;
+            }
             Some(match cover {
                 Some(matte) => {
                     let short = picture.width().min(picture.height());
@@ -183,7 +269,11 @@ fn scale(image: &RgbaImage, factor: f64) -> RgbaImage {
 }
 
 fn fit(image: &RgbaImage, size: u32) -> RgbaImage {
-    scale(image, f64::from(size) / f64::from(image.width().max(image.height())))
+    let longest = image.width().max(image.height());
+    if longest == 0 {
+        return RgbaImage::new(1, 1);
+    }
+    scale(image, f64::from(size) / f64::from(longest))
 }
 
 fn place(image: &RgbaImage) -> RgbaImage {
@@ -233,8 +323,10 @@ mod tests {
     use std::process::Command;
 
     use crate::{
-        config::Color,
-        keys::Hotkey,
+        core::{
+            config::{Color, MediaKey},
+            keys::Hotkey,
+        },
         os::{AppIcon, Failure, InstalledApp, RunningApp},
     };
 
@@ -253,7 +345,7 @@ mod tests {
         fn text(&self, _: &str) -> Result<(), Failure> {
             Ok(())
         }
-        fn media(&self, _: crate::config::MediaKey) -> Result<(), Failure> {
+        fn media(&self, _: MediaKey) -> Result<(), Failure> {
             Ok(())
         }
         fn shell(&self, command: &str) -> Command {
@@ -327,7 +419,8 @@ mod tests {
     }
 
     #[test]
-    fn images_are_cached_and_served_by_id() {
+    fn images_are_cached_and_served_by_id_without_caching_missing_files() {
+        let directory = tempfile::tempdir().unwrap();
         let renderer = Renderer::new(Arc::new(Canvas));
         let source = Source::Builtin { name: "camera".into(), color: 0xFFFFFF };
         let first = renderer.image(&source).unwrap();
@@ -338,6 +431,13 @@ mod tests {
         assert_eq!(renderer.image(&source).unwrap().id, first.id);
         renderer.retain(&HashSet::new());
         assert!(renderer.find(&first.id).is_none());
+
+        // Missing files should not be permanently cached as None.
+        let file = directory.path().join("later.png");
+        let file_source = Source::File { path: file.clone(), cover: None };
+        assert!(renderer.image(&file_source).is_none());
+        RgbaImage::from_pixel(32, 32, image::Rgba([0, 200, 0, 255])).save(&file).unwrap();
+        assert!(renderer.image(&file_source).is_some());
     }
 
     fn near(pixel: &image::Rgba<u8>, rgb: [u8; 3]) -> bool {
@@ -383,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn picture_files_keep_their_aspect_ratio_as_icons() {
+    fn picture_files_keep_their_aspect_ratio_as_icons_and_reject_traversal() {
         let directory = tempfile::tempdir().unwrap();
         RgbaImage::from_pixel(100, 50, image::Rgba([0, 200, 0, 255])).save(directory.path().join("wide.png")).unwrap();
         let renderer = Renderer::new(Arc::new(Canvas));
@@ -398,6 +498,10 @@ mod tests {
         assert_eq!(pixels.get_pixel(SIZE / 2, 10)[3], 0);
         assert_eq!(pixels.get_pixel(SIZE / 2, SIZE - 10)[3], 0);
         assert!(renderer.image(&Source::File { path: directory.path().join("missing.png"), cover: None }).is_none());
+        assert!(
+            Source::of(&button(Icon::Image { path: "../escape.png".into(), fill: false }, None), directory.path())
+                .is_none()
+        );
     }
 
     #[test]
