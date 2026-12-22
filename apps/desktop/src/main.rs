@@ -4,6 +4,8 @@
 mod tray;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod updater;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod window;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn main() -> anyhow::Result<()> {

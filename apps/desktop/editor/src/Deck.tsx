@@ -1,171 +1,162 @@
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  pointerWithin,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { CaretRightIcon, PlusIcon } from "@phosphor-icons/react";
+import { useDraggable, useDroppable } from "@dnd-kit/core";
+import { ArrowLeftIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { cn } from "cn";
-import { Fragment, useState } from "react";
-import { ActionPicker, type Choice, type NewKey } from "./ActionPicker";
-import { describe } from "./api";
+import { useState } from "react";
 import type { Button } from "./generated/Button";
 import type { Grid } from "./generated/Grid";
 import type { Page } from "./generated/Page";
 import type { Platform } from "./generated/Platform";
 import type { Preview } from "./generated/Preview";
-import { GridMenu } from "./GridMenu";
 import { t } from "./i18n";
-import { keyCorner, KeyFace } from "./KeyFace";
+import { keyCorner, KeyFace, type KeyStatus } from "./KeyFace";
 import { buttonAt, cellCount, type Cell, type Target } from "./model";
 import { shortcutBadge } from "./platform";
 import { summarize } from "./summary";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 type Props = {
-  trail: string[];
   inFolder: boolean;
   pages: Page[];
+  activePage: number;
   grid: Grid;
   previews: Record<string, Preview>;
+  statuses: Record<string, KeyStatus>;
   platform: Platform;
-  selected: string | null;
+  selectedIds: string[];
+  selectedEmpty: Cell | null;
+  draggingKey: boolean;
   canPaste: boolean;
-  onSelect: (id: string | null) => void;
-  onCreate: (cell: Cell, key: NewKey) => void;
+  onSelect: (id: string | null, multi?: boolean) => void;
+  onSelectEmpty: (cell: Cell) => void;
+  onPageChange: (page: number) => void;
   onOpen: (id: string) => void;
+  onBack: () => void;
   onRemove: (id: string) => void;
   onDuplicate: (id: string) => void;
   onCopy: (id: string, cut: boolean) => void;
   onPaste: () => void;
   onRun: (id: string) => void;
-  onTrail: (depth: number) => void;
   onAddPage: () => void;
   onRemovePage: (page: number) => void;
-  onMove: (id: string, target: Target) => void;
-  onGrid: (grid: Grid) => number;
-  onError: (message: string) => void;
 };
 
-const ring = "ring-2 ring-deck-foreground ring-offset-2 ring-offset-deck";
-const focus = "outline-none focus-visible:ring-2 focus-visible:ring-deck-foreground/50 focus-visible:ring-offset-2 focus-visible:ring-offset-deck";
-const opened = "data-popup-open:ring-2 data-popup-open:ring-deck-foreground data-popup-open:ring-offset-2 data-popup-open:ring-offset-deck";
-const target = "ring-2 ring-deck-foreground/60 ring-offset-2 ring-offset-deck";
-// Wide enough to use the space, small enough that one page fits the window without scrolling.
-function deckWidth(grid: Grid): string {
-  return `min(100%, ${Math.min(grid.columns * 152, 1040)}px, calc((100vh - 150px) * ${grid.columns} / ${grid.rows} + 40px))`;
+const selectedRing = "ring-2 ring-focus ring-offset-2 ring-offset-deck";
+const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-focus/70 focus-visible:ring-offset-2 focus-visible:ring-offset-deck";
+const dropTargetRing = "ring-2 ring-deck-foreground/75 ring-offset-2 ring-offset-deck";
+
+// Fits comfortably inside the canvas column at every window size (including 860px narrow or full-width collapsed panels).
+function padWidth(grid: Grid): string {
+  return `min(100%, ${Math.min(grid.columns * 130 + 32, 820)}px, calc((100vh - 180px) * ${grid.columns} / ${grid.rows} + 32px))`;
+}
+
+// Mirrors iOS 0.3.0 DeckGridMetrics.spacing: tightens subtly for dense grids.
+function gridGap(grid: Grid): string {
+  const dense = Math.max(grid.columns, grid.rows);
+  if (dense >= 7) return "gap-2";
+  if (dense >= 6) return "gap-2.5";
+  return "gap-3";
 }
 
 export function Deck(props: Props) {
-  const { pages, grid, previews, platform } = props;
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const [dragging, setDragging] = useState<Button | null>(null);
+  const { pages, grid, previews, statuses, platform, selectedIds, selectedEmpty, draggingKey } = props;
   const [menuKey, setMenuKey] = useState<Button | null>(null);
 
-  const find = (id: string) => pages.flatMap((page) => page.buttons).find((button) => button.id === id) ?? null;
+  const safePage = Math.min(props.activePage, Math.max(0, pages.length - 1));
+  const page = pages[safePage] ?? { buttons: [] };
+  const selectedSet = new Set(selectedIds);
 
-  const end = ({ active, over }: DragEndEvent) => {
-    setDragging(null);
-    const into = over?.data.current as Target | undefined;
-    if (into) props.onMove(String(active.id), into);
-  };
+  const find = (id: string) => pages.flatMap((current) => current.buttons).find((button) => button.id === id) ?? null;
 
   return (
     <section
       data-deck=""
-      className="min-h-full px-8 pb-12"
+      className="flex min-h-full w-full flex-col items-center justify-center px-5 pb-6 @[540px]/canvas:px-8"
       onClick={(event) => {
         const clicked = event.target as Element;
         if (event.currentTarget.contains(clicked) && !clicked.closest("button")) props.onSelect(null);
       }}
     >
-      <div className="mx-auto" style={{ width: deckWidth(grid) }}>
-      <div className="flex items-center justify-between gap-4">
-        <Trail trail={props.trail} onTrail={props.onTrail} />
-        <GridMenu grid={grid} onChange={props.onGrid} />
-      </div>
       <TooltipProvider delay={600}>
         <ContextMenu>
           <ContextMenuTrigger
-            className="grid gap-6"
+            className="flex w-full flex-col items-center gap-4"
             onContextMenuCapture={(event) => {
               const id = (event.target as Element).closest("[data-key]")?.getAttribute("data-key");
               const found = id ? find(id) : null;
               setMenuKey(found);
-              if (found) props.onSelect(found.id);
+              if (found && !selectedSet.has(found.id)) props.onSelect(found.id);
             }}
           >
-            <DndContext
-              sensors={sensors}
-              collisionDetection={pointerWithin}
-              onDragStart={({ active }) => setDragging(find(String(active.id)))}
-              onDragEnd={end}
-              onDragCancel={() => setDragging(null)}
+            {/* Pure-Black OLED Hardware Deck Pad */}
+            <div
+              className="w-full rounded-deck bg-deck p-4 text-deck-foreground shadow-deck [color-scheme:dark]"
+              style={{ width: padWidth(grid) }}
+              aria-label={t.page(safePage + 1)}
             >
-              {pages.map((page, index) => (
-                <section key={index} className="group/page grid gap-2.5" aria-label={t.page(index + 1)}>
-                  {pages.length > 1 && (
-                    <div className="flex h-5 items-center gap-3 text-sm text-deck-faint tabular-nums">
-                      <span>{index + 1}</span>
-                      <span className="h-px flex-1 bg-deck-line" />
-                      {page.buttons.length === 0 && (
-                        <button
-                          type="button"
-                          className="rounded-sm opacity-0 outline-none group-hover/page:opacity-100 hover:text-deck-muted focus-visible:opacity-100"
-                          onClick={() => props.onRemovePage(index)}
-                        >
-                          {t.removePage}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
-                    {Array.from({ length: cellCount(grid) }, (_, slot) => {
-                      if (slot === 0 && props.inFolder) return <BackKey key="back" page={index} onBack={() => props.onTrail(props.trail.length - 2)} />;
-                      const button = buttonAt(page, slot);
-                      return button ? (
-                        <KeySlot
-                          key={button.id}
-                          button={button}
-                          cell={{ page: index, slot }}
-                          preview={previews[button.id]}
-                          platform={platform}
-                          selected={button.id === props.selected}
-                          dragging={dragging !== null}
-                          onSelect={props.onSelect}
-                          onOpen={props.onOpen}
-                        />
-                      ) : (
-                        <EmptySlot key={"empty-" + slot} cell={{ page: index, slot }} platform={platform} onCreate={props.onCreate} onError={props.onError} />
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
-              <DragOverlay dropAnimation={null}>
-                {dragging && (
-                  <div className={cn("relative size-full scale-105 shadow-[0_14px_30px_rgb(0_0_0/0.45)]", keyCorner)}>
-                    <KeyFace button={dragging} preview={previews[dragging.id]} />
-                  </div>
-                )}
-              </DragOverlay>
-            </DndContext>
-            <button
-              type="button"
-              className={cn("flex h-10 items-center justify-center gap-1.5 rounded-lg border border-dashed border-deck-line text-sm text-deck-faint hover:text-deck-muted", focus)}
-              onClick={props.onAddPage}
+              <div className={cn("grid", gridGap(grid))} style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
+                {Array.from({ length: cellCount(grid) }, (_, slot) => {
+                  if (slot === 0 && props.inFolder) {
+                    return <BackKey key="back" page={safePage} onBack={props.onBack} />;
+                  }
+                  const button = buttonAt(page, slot);
+                  return button ? (
+                    <KeySlot
+                      key={button.id}
+                      button={button}
+                      cell={{ page: safePage, slot }}
+                      preview={previews[button.id]}
+                      previews={previews}
+                      status={statuses[button.id]}
+                      platform={platform}
+                      selected={selectedSet.has(button.id)}
+                      dragging={draggingKey}
+                      onSelect={props.onSelect}
+                      onOpen={props.onOpen}
+                    />
+                  ) : (
+                    <EmptySlot
+                      key={"empty-" + safePage + "-" + slot}
+                      cell={{ page: safePage, slot }}
+                      selected={selectedEmpty?.page === safePage && selectedEmpty?.slot === slot}
+                      onSelect={props.onSelectEmpty}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Scalable Anchored Page Strip (scrolls cleanly at 10+ pages, "+" pinned right) */}
+            <div
+              className="inline-flex max-w-[min(100%,360px)] items-center gap-0.5 rounded-full border bg-toolbar/90 p-1 shadow-control select-none"
+              role="tablist"
+              aria-label={t.page(safePage + 1)}
             >
-              <PlusIcon className="size-3.5" />
-              {t.addPage}
-            </button>
+              <div className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {pages.map((currentPage, index) => (
+                  <PagePill
+                    key={index}
+                    index={index}
+                    active={index === safePage}
+                    canRemove={pages.length > 1 && currentPage.buttons.length === 0}
+                    draggingKey={draggingKey}
+                    onSelect={() => props.onPageChange(index)}
+                    onRemove={() => props.onRemovePage(index)}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                aria-label={t.addPage}
+                title={t.addPage}
+                className="grid size-6 shrink-0 cursor-default place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus/45"
+                onClick={props.onAddPage}
+              >
+                <PlusIcon className="size-3.5" />
+              </button>
+            </div>
           </ContextMenuTrigger>
+
           <ContextMenuContent>
             {menuKey ? (
               <>
@@ -213,29 +204,63 @@ export function Deck(props: Props) {
           </ContextMenuContent>
         </ContextMenu>
       </TooltipProvider>
-      </div>
     </section>
   );
 }
 
-function Trail({ trail, onTrail }: { trail: string[]; onTrail: (depth: number) => void }) {
+function PagePill(props: {
+  index: number;
+  active: boolean;
+  canRemove: boolean;
+  draggingKey: boolean;
+  onSelect: () => void;
+  onRemove: () => void;
+}) {
+  const drop = useDroppable({
+    id: "drop-page:" + props.index,
+    data: { dropKind: "page", page: props.index },
+  });
+  const over = drop.isOver && props.draggingKey && !props.active;
+
   return (
-    <nav className="flex h-14 min-w-0 items-center gap-2 text-lg font-semibold">
-      {trail.map((name, depth) =>
-        depth === trail.length - 1 ? (
-          <span key={depth} aria-current="page" className="truncate">
-            {name}
+    <div ref={drop.setNodeRef} className="flex shrink-0 items-center">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={props.active}
+        aria-label={t.page(props.index + 1)}
+        className={cn(
+          "flex h-6 min-w-6 cursor-default items-center justify-center gap-1 rounded-full px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/45",
+          props.active ? "bg-accent text-foreground shadow-control" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+          over && "bg-focus-soft text-focus ring-1 ring-focus/60",
+        )}
+        onClick={props.onSelect}
+      >
+        <span>{props.index + 1}</span>
+        {props.active && props.canRemove && (
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={t.removePage}
+            title={t.removePage}
+            className="-mr-1 grid size-3.5 place-items-center rounded-full text-faint hover:bg-secondary hover:text-foreground"
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onRemove();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onRemove();
+              }
+            }}
+          >
+            <XIcon className="size-2.5" />
           </span>
-        ) : (
-          <Fragment key={depth}>
-            <button type="button" className="truncate text-deck-muted outline-none hover:text-deck-foreground focus-visible:text-deck-foreground" onClick={() => onTrail(depth)}>
-              {name}
-            </button>
-            <CaretRightIcon className="size-3.5 shrink-0 text-deck-faint" aria-hidden="true" />
-          </Fragment>
-        ),
-      )}
-    </nav>
+        )}
+      </button>
+    </div>
   );
 }
 
@@ -243,18 +268,27 @@ function KeySlot(props: {
   button: Button;
   cell: Cell;
   preview: Preview | undefined;
+  previews: Record<string, Preview>;
+  status: KeyStatus | undefined;
   platform: Platform;
   selected: boolean;
   dragging: boolean;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, multi?: boolean) => void;
   onOpen: (id: string) => void;
 }) {
   const { button, cell } = props;
   const into: Target = button.folder ? { kind: "folder", id: button.id } : { kind: "slot", ...cell };
-  const drag = useDraggable({ id: button.id });
-  const drop = useDroppable({ id: "cell-" + cell.page + "-" + cell.slot, data: into });
-  const over = drop.isOver && !drag.isDragging;
+  const drag = useDraggable({
+    id: "drag-key:" + button.id,
+    data: { dragKind: "key", buttonId: button.id, button },
+  });
+  const drop = useDroppable({
+    id: "drop-cell:" + cell.page + ":" + cell.slot,
+    data: { dropKind: "deck", target: into },
+  });
+  const over = drop.isOver && !drag.isDragging && props.dragging;
   const summary = summarize(button, props.platform);
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -266,79 +300,88 @@ function KeySlot(props: {
           drop.setNodeRef(node);
         }}
         data-key={button.id}
+        data-slot-cell={`${cell.page}:${cell.slot}`}
         className={cn(
-          "relative aspect-square touch-none transition-[scale,filter] duration-100 hover:brightness-[1.18]",
+          "relative aspect-square touch-none transition-[transform,filter] duration-100 hover:brightness-[1.12] active:scale-[0.95]",
           keyCorner,
-          focus,
-          props.selected && ring,
+          focusRing,
+          props.selected && selectedRing,
           drag.isDragging && "opacity-25",
-          over && (button.folder ? cn("scale-105", ring) : target),
+          over && (button.folder ? cn("scale-105", selectedRing) : dropTargetRing),
         )}
         aria-pressed={props.selected}
         aria-label={button.title || summary || t.blankKey}
-        onClick={() => props.onSelect(button.id)}
+        onClick={(event) => props.onSelect(button.id, event.shiftKey || event.metaKey || event.ctrlKey)}
         onDoubleClick={() => button.folder && props.onOpen(button.id)}
       >
-        <KeyFace button={button} preview={props.preview} />
+        <KeyFace button={button} preview={props.preview} previews={props.previews} status={props.status} />
       </TooltipTrigger>
       {summary && !props.dragging && <TooltipContent>{summary}</TooltipContent>}
     </Tooltip>
   );
 }
 
-function EmptySlot(props: { cell: Cell; platform: Platform; onCreate: (cell: Cell, key: NewKey) => void; onError: (message: string) => void }) {
+// Selecting an empty slot highlights it and opens the inline ActionPicker in the right Inspector (zero floating popover covering the deck).
+function EmptySlot(props: { cell: Cell; selected: boolean; onSelect: (cell: Cell) => void }) {
   const { cell } = props;
-  const drop = useDroppable({ id: "cell-" + cell.page + "-" + cell.slot, data: { kind: "slot", ...cell } satisfies Target });
-  const [open, setOpen] = useState(false);
-  const choose = async (choice: Choice) => {
-    setOpen(false);
-    try {
-      const chosen = typeof choice === "function" ? await choice() : choice;
-      if (chosen) props.onCreate(cell, chosen);
-    } catch (failure) {
-      props.onError(describe(failure));
-    }
-  };
+  const drop = useDroppable({
+    id: "drop-cell:" + cell.page + ":" + cell.slot,
+    data: { dropKind: "deck", target: { kind: "slot", ...cell } satisfies Target },
+  });
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        ref={drop.setNodeRef}
-        aria-label={t.addKey}
-        className={cn(
-          "relative grid aspect-square place-items-center bg-key-empty text-transparent transition-[filter] duration-100 [container-type:size] hover:brightness-[1.4] hover:text-white/45 focus-visible:text-white/45 data-popup-open:text-white/45",
-          keyCorner,
-          focus,
-          opened,
-          drop.isOver && cn(target, "text-white/45"),
-        )}
-      >
-        <PlusIcon className="size-[22cqw]" />
-      </PopoverTrigger>
-      <PopoverContent side="right" align="start" className="w-72">
-        <ActionPicker platform={props.platform} onChoose={(choice) => void choose(choice)} />
-      </PopoverContent>
-    </Popover>
+    <button
+      type="button"
+      ref={drop.setNodeRef}
+      data-slot-cell={`${cell.page}:${cell.slot}`}
+      data-empty-slot=""
+      aria-label={t.addKey}
+      aria-pressed={props.selected}
+      className={cn(
+        "relative aspect-square bg-key-empty text-transparent shadow-[inset_0_0_0_0.75px_var(--key-empty-border)] transition-colors duration-100 hover:bg-key-empty-hover hover:text-white/45 focus-visible:text-white/45",
+        keyCorner,
+        focusRing,
+        props.selected && cn(selectedRing, "bg-key-empty-hover text-white/60"),
+        drop.isOver && cn(dropTargetRing, "bg-key-empty-hover text-white/45"),
+      )}
+      onClick={() => props.onSelect(cell)}
+    >
+      <span className="absolute inset-0 grid place-items-center [container-type:size]">
+        <PlusIcon className="size-[20cqw]" />
+      </span>
+    </button>
   );
 }
 
+// Mirrors iOS 0.3.0 BackKey (role: .navigation): darker #171717 surface, crisp hairline, arrow + caption.
 function BackKey({ page, onBack }: { page: number; onBack: () => void }) {
-  const drop = useDroppable({ id: "back-" + page, data: { kind: "parent" } satisfies Target });
+  const drop = useDroppable({
+    id: "drop-back:" + page,
+    data: { dropKind: "deck", target: { kind: "parent" } satisfies Target },
+  });
   return (
     <button
       type="button"
       ref={drop.setNodeRef}
       aria-label={t.back}
       className={cn(
-        "relative grid aspect-square place-items-center bg-key text-white transition-[scale,filter] duration-100 [container-type:size] hover:brightness-[1.18]",
+        "relative aspect-square bg-key-nav text-white/85 shadow-[inset_0_1px_0_rgb(255_255_255/0.18),inset_0_0_0_0.75px_rgb(255_255_255/0.08)] transition-[transform,filter] duration-100 hover:brightness-[1.18] active:scale-[0.95]",
         keyCorner,
-        focus,
-        drop.isOver && cn("scale-105", ring),
+        focusRing,
+        drop.isOver && cn("scale-105", selectedRing),
       )}
       onClick={onBack}
     >
-      <svg className="size-[34cqw]" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <span className="absolute inset-0 [container-type:size]">
+        <span className="flex size-full flex-col items-center gap-[4cqw] px-[6cqw] py-[8cqw]">
+          <span className="grid min-h-0 w-full flex-1 place-items-center">
+            <ArrowLeftIcon weight="bold" className="size-[32cqw] text-white/88" aria-hidden="true" />
+          </span>
+          <span className="shrink-0 text-center text-[length:clamp(10px,11cqw,18px)] leading-[1.15] font-semibold text-white/82">
+            {t.back}
+          </span>
+        </span>
+      </span>
     </button>
   );
 }

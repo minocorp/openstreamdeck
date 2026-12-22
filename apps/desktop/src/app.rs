@@ -12,7 +12,7 @@ use std::{
 
 use bytes::Bytes;
 use serde::Serialize;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
@@ -94,9 +94,19 @@ pub struct PairingInfo {
     pub expires_at: u64,
 }
 
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum EditorEvent {
+    DevicesChanged { devices: Vec<DeviceInfo> },
+    ActiveProfileChanged { profile_id: String, front_app: Option<String> },
+    ButtonPressed { button_id: String, ok: bool, error: Option<String> },
+}
+
 struct State {
     config: Arc<Config>,
     front_app: Option<String>,
+    preview_profile: Option<String>,
 }
 
 pub struct Core {
@@ -108,6 +118,7 @@ pub struct Core {
     state: Mutex<State>,
     shown: watch::Sender<Arc<Shown>>,
     sessions: watch::Sender<Vec<Session>>,
+    events: broadcast::Sender<EditorEvent>,
     devices: Mutex<Devices>,
     pairing: Mutex<Pairing>,
     renderer: Renderer,
@@ -140,9 +151,10 @@ impl Core {
             renderer: Renderer::new(os.clone()),
             os,
             paths,
-            state: Mutex::new(State { config: Arc::new(config), front_app: None }),
+            state: Mutex::new(State { config: Arc::new(config), front_app: None, preview_profile: None }),
             shown: watch::Sender::new(Arc::default()),
             sessions: watch::Sender::new(Vec::new()),
+            events: broadcast::channel(64).0,
             pairing: Mutex::default(),
             next_session: AtomicU64::new(1),
         });
@@ -171,6 +183,26 @@ impl Core {
             state.front_app = bundle_id;
             self.publish(&state);
         }
+    }
+
+    pub fn set_preview_profile(&self, profile_id: Option<String>) {
+        let mut state = self.state.lock().unwrap();
+        if state.preview_profile != profile_id {
+            state.preview_profile = profile_id;
+            self.publish(&state);
+        }
+    }
+
+    pub fn active_profile_id(&self) -> String {
+        self.shown.borrow().profile.id.clone()
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<EditorEvent> {
+        self.events.subscribe()
+    }
+
+    fn emit_devices(&self) {
+        let _ = self.events.send(EditorEvent::DevicesChanged { devices: self.devices() });
     }
 
     pub fn refresh_images(&self) {
@@ -223,7 +255,11 @@ impl Core {
             },
             Some(Credential::PairingCode(code)) if self.pairing.lock().unwrap().redeem(code) => {
                 let name = if name.is_empty() { "Phone" } else { name };
-                self.devices.lock().unwrap().pair(name).map_err(|_| Reason::PairingCodeInvalid)
+                let result = self.devices.lock().unwrap().pair(name).map_err(|_| Reason::PairingCodeInvalid);
+                if result.is_ok() {
+                    self.emit_devices();
+                }
+                result
             }
             Some(Credential::PairingCode(_)) => Err(Reason::PairingCodeInvalid),
             None => Err(Reason::Unspecified),
@@ -253,6 +289,9 @@ impl Core {
         for session in self.sessions.borrow().iter().filter(|session| session.device_id == id) {
             session.closed.cancel();
         }
+        if removed {
+            self.emit_devices();
+        }
         Ok(removed)
     }
 
@@ -271,17 +310,35 @@ impl Core {
             closed: CancellationToken::new(),
         };
         self.sessions.send_modify(|sessions| sessions.push(session.clone()));
+        self.emit_devices();
         SessionGuard { core: self.clone(), session }
     }
 
     pub async fn press(&self, button_id: &str) -> Result<(), String> {
         let config = self.config();
         let button = config.button(button_id).ok_or_else(|| self.lang.button_not_found().to_owned())?;
-        actions::run(self.os.clone(), self.lang, button).await
+        let result = actions::run(self.os.clone(), self.lang, button).await;
+        let _ = self.events.send(EditorEvent::ButtonPressed {
+            button_id: button_id.to_owned(),
+            ok: result.is_ok(),
+            error: result.as_ref().err().cloned(),
+        });
+        result
+    }
+
+    pub async fn run_with_output(&self, button_id: &str) -> Result<Option<String>, String> {
+        let config = self.config();
+        let button = config.button(button_id).ok_or_else(|| self.lang.button_not_found().to_owned())?;
+        actions::run_with_output(self.os.clone(), self.lang, button).await
     }
 
     fn publish(&self, state: &State) {
-        let profile = state.config.profile_for_app(state.front_app.as_deref());
+        let profile = state
+            .preview_profile
+            .as_deref()
+            .and_then(|id| state.config.profile(id))
+            .unwrap_or_else(|| state.config.profile_for_app(state.front_app.as_deref()));
+        let profile_id = profile.id.clone();
         let mut images = HashMap::new();
         let grid = state.config.grid;
         let shown = Shown {
@@ -293,13 +350,21 @@ impl Core {
             grid: proto::GridSize { columns: grid.columns.into(), rows: grid.rows.into() },
             images,
         };
+        let mut profile_changed = false;
         self.shown.send_if_modified(|current| {
             let changed = current.profile != shown.profile || current.grid != shown.grid;
+            if current.profile.id != shown.profile.id {
+                profile_changed = true;
+            }
             if changed {
                 *current = Arc::new(shown);
             }
             changed
         });
+        if profile_changed {
+            let _ =
+                self.events.send(EditorEvent::ActiveProfileChanged { profile_id, front_app: state.front_app.clone() });
+        }
     }
 
     fn pages(&self, pages: &[config::Page], images: &mut HashMap<String, Bytes>) -> Vec<proto::Page> {
@@ -347,6 +412,7 @@ impl Drop for SessionGuard {
     fn drop(&mut self) {
         let id = self.session.id;
         self.core.sessions.send_modify(|sessions| sessions.retain(|session| session.id != id));
+        self.core.emit_devices();
     }
 }
 

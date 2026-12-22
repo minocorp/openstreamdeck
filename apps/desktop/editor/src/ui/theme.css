@@ -10,8 +10,8 @@
   --radius-*: initial;
   --shadow-*: initial;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
   --text-xs: 11px;
   --text-xs--line-height: 14px;
@@ -21,72 +21,227 @@
   --text-base--line-height: 18px;
   --text-lg: 15px;
   --text-lg--line-height: 20px;
-  --text-xl: 17px;
+  --text-xl: 16px;
   --text-xl--line-height: 22px;
 
+  --radius-xs: 4px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
   --radius-xl: 12px;
+  --radius-deck: 26px;
 
-  --shadow-popover: 0 8px 24px rgb(0 0 0 / 0.24);
-  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.36);
+  --shadow-control: var(--control-sheen);
+  --shadow-sheet: var(--sheet-shadow);
+  --shadow-deck: var(--deck-shadow);
+  --shadow-popover: var(--popover-shadow);
+  --shadow-dialog: var(--dialog-shadow);
 }
 
 @theme inline {
   --color-black: #000000;
   --color-white: #ffffff;
+  --color-shell: var(--shell);
+  --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
+  --color-toolbar: var(--toolbar);
   --color-background: var(--background);
+  --color-dock: var(--dock);
+  --color-dock-hover: var(--dock-hover);
   --color-foreground: var(--foreground);
   --color-muted-foreground: var(--muted-foreground);
   --color-faint: var(--faint);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--foreground);
   --color-field: var(--field);
+  --color-field-hover: var(--field-hover);
+  --color-code: var(--code);
   --color-secondary: var(--secondary);
   --color-accent: var(--accent);
+  --color-segment: var(--segment);
+  --color-segment-active: var(--segment-active);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-focus: var(--focus);
+  --color-focus-soft: var(--focus-soft);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-hover: var(--input-hover);
   --color-ring: var(--ring);
   --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
   --color-ok: var(--ok);
+  --color-warn: var(--warn);
   --color-deck: var(--deck);
   --color-key: var(--key);
+  --color-key-nav: var(--key-nav);
   --color-key-empty: var(--key-empty);
+  --color-key-empty-hover: var(--key-empty-hover);
+  --color-key-empty-border: var(--key-empty-border);
+  --color-key-failure: var(--key-failure);
   --color-deck-foreground: var(--deck-foreground);
   --color-deck-muted: var(--deck-muted);
   --color-deck-faint: var(--deck-faint);
   --color-deck-line: var(--deck-line);
 }
 
+/* ============================================================================
+   Tier 1 & 2 Tokens: Light Default (Balanced Inset Shell + iOS 0.3.0 DeckUI)
+   Uses explicit media query + [data-theme] instead of light-dark() for full
+   macOS 13+ WKWebView and WebView2 compatibility.
+   ============================================================================ */
 :root {
-  color-scheme: light dark;
-  --background: light-dark(#f5f5f4, #161616);
-  --foreground: light-dark(#171717, #ededed);
-  --muted-foreground: light-dark(#6b6b6b, #9b9b9b);
-  --faint: light-dark(#a3a3a3, #6a6a6a);
-  --popover: light-dark(#ffffff, #1c1c1c);
-  --field: light-dark(#ffffff, #222222);
-  --secondary: light-dark(#e8e8e7, #2a2a2a);
-  --accent: light-dark(#dededd, #333333);
-  --primary: light-dark(#171717, #ffffff);
-  --primary-foreground: light-dark(#ffffff, #0a0a0a);
-  --border: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08));
-  --input: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.1));
-  --ring: light-dark(#171717, #ffffff);
-  --destructive: light-dark(#d93a31, #f0574e);
-  --ok: light-dark(#1f8a3b, #58c66e);
-  /* Same as DeckUI DeckColor on the phone, so the editor shows the deck as it will look. */
+  color-scheme: light;
+
+  --shell: #f2f2f3;
+  --sidebar: #f2f2f3;
+  --canvas: #fafafa;
+  --toolbar: #ffffff;
+  --background: #ffffff;
+  --popover: #ffffff;
+  --field: #ffffff;
+  --field-hover: #fafafa;
+  --code: #f5f5f6;
+  --dock: rgb(0 0 0 / 0.038);
+  --dock-hover: rgb(0 0 0 / 0.068);
+
+  --secondary: rgb(0 0 0 / 0.045);
+  --accent: rgb(0 0 0 / 0.075);
+  --segment: rgb(0 0 0 / 0.055);
+  --segment-active: #ffffff;
+
+  --foreground: #141414;
+  --muted-foreground: #595959;
+  --faint: #787878;
+
+  --primary: #141414;
+  --primary-foreground: #ffffff;
+  /* Matches iOS 0.3.0 DeckColor.accent rgb(30, 110, 244) */
+  --focus: #1e6ef4;
+  --focus-soft: rgb(30 110 244 / 0.11);
+
+  --border: rgb(0 0 0 / 0.072);
+  --input: rgb(0 0 0 / 0.125);
+  --input-hover: rgb(0 0 0 / 0.22);
+  --ring: #1e6ef4;
+
+  --destructive: #cc352e;
+  --destructive-soft: rgb(204 53 46 / 0.10);
+  --ok: #178739;
+  --warn: #b26a00;
+
+  --control-sheen: 0 0.5px 1px rgb(0 0 0 / 0.055);
+  --sheet-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 0 0 1px rgb(0 0 0 / 0.07);
+  --deck-shadow: 0 22px 48px -12px rgb(0 0 0 / 0.21), 0 4px 12px -2px rgb(0 0 0 / 0.11), 0 0 0 1px rgb(0 0 0 / 0.08);
+  --popover-shadow: 0 12px 34px rgb(0 0 0 / 0.14), 0 0 0 1px rgb(0 0 0 / 0.08);
+  --dialog-shadow: 0 20px 56px rgb(0 0 0 / 0.20), 0 0 0 1px rgb(0 0 0 / 0.08);
+
+  /* Hardware Deck Tokens (1:1 shared with iOS 0.3.0 DeckUI) */
   --deck: #000000;
   --key: #1f1f1f;
-  --key-empty: #0f0f0f;
-  /* Text and lines on the deck, which stays dark in light mode too. */
-  --deck-foreground: #ededed;
-  --deck-muted: #9b9b9b;
-  --deck-faint: #6a6a6a;
-  --deck-line: rgb(255 255 255 / 0.14);
+  --key-nav: #171717;
+  --key-empty: #0b0b0b;
+  --key-empty-hover: #141414;
+  --key-empty-border: rgb(255 255 255 / 0.055);
+  --key-failure: #e9152d;
+  --deck-foreground: #f2f2f2;
+  --deck-muted: #9e9e9e;
+  --deck-faint: #767676;
+  --deck-line: rgb(255 255 255 / 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --shell: #0a0a0b;
+    --sidebar: #0a0a0b;
+    --canvas: #121213;
+    --toolbar: #151516;
+    --background: #161617;
+    --popover: #1d1d1f;
+    --field: rgb(255 255 255 / 0.058);
+    --field-hover: rgb(255 255 255 / 0.088);
+    --code: #101011;
+    --dock: rgb(255 255 255 / 0.042);
+    --dock-hover: rgb(255 255 255 / 0.075);
+
+    --secondary: rgb(255 255 255 / 0.055);
+    --accent: rgb(255 255 255 / 0.095);
+    --segment: rgb(255 255 255 / 0.058);
+    --segment-active: rgb(255 255 255 / 0.13);
+
+    --foreground: #f2f2f2;
+    --muted-foreground: #9e9e9e;
+    --faint: #757575;
+
+    --primary: #f2f2f2;
+    --primary-foreground: #111111;
+    --focus: #3b86ff;
+    --focus-soft: rgb(59 134 255 / 0.17);
+
+    --border: rgb(255 255 255 / 0.072);
+    --input: rgb(255 255 255 / 0.11);
+    --input-hover: rgb(255 255 255 / 0.20);
+    --ring: #3b86ff;
+
+    --destructive: #ff453a;
+    --destructive-soft: rgb(255 69 58 / 0.14);
+    --ok: #30d158;
+    --warn: #ff9f0a;
+
+    --control-sheen: inset 0 0.5px 0 rgb(255 255 255 / 0.06);
+    --sheet-shadow: 0 0 0 1px rgb(255 255 255 / 0.075), 0 8px 24px rgb(0 0 0 / 0.35);
+    --deck-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(255 255 255 / 0.09), 0 24px 56px -12px rgb(0 0 0 / 0.72);
+    --popover-shadow: 0 16px 40px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(255 255 255 / 0.11);
+    --dialog-shadow: 0 24px 64px rgb(0 0 0 / 0.64), 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --shell: #0a0a0b;
+  --sidebar: #0a0a0b;
+  --canvas: #121213;
+  --toolbar: #151516;
+  --background: #161617;
+  --popover: #1d1d1f;
+  --field: rgb(255 255 255 / 0.058);
+  --field-hover: rgb(255 255 255 / 0.088);
+  --code: #101011;
+  --dock: rgb(255 255 255 / 0.042);
+  --dock-hover: rgb(255 255 255 / 0.075);
+
+  --secondary: rgb(255 255 255 / 0.055);
+  --accent: rgb(255 255 255 / 0.095);
+  --segment: rgb(255 255 255 / 0.058);
+  --segment-active: rgb(255 255 255 / 0.13);
+
+  --foreground: #f2f2f2;
+  --muted-foreground: #9e9e9e;
+  --faint: #757575;
+
+  --primary: #f2f2f2;
+  --primary-foreground: #111111;
+  --focus: #3b86ff;
+  --focus-soft: rgb(59 134 255 / 0.17);
+
+  --border: rgb(255 255 255 / 0.072);
+  --input: rgb(255 255 255 / 0.11);
+  --input-hover: rgb(255 255 255 / 0.20);
+  --ring: #3b86ff;
+
+  --destructive: #ff453a;
+  --destructive-soft: rgb(255 69 58 / 0.14);
+  --ok: #30d158;
+  --warn: #ff9f0a;
+
+  --control-sheen: inset 0 0.5px 0 rgb(255 255 255 / 0.06);
+  --sheet-shadow: 0 0 0 1px rgb(255 255 255 / 0.075), 0 8px 24px rgb(0 0 0 / 0.35);
+  --deck-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(255 255 255 / 0.09), 0 24px 56px -12px rgb(0 0 0 / 0.72);
+  --popover-shadow: 0 16px 40px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(255 255 255 / 0.11);
+  --dialog-shadow: 0 24px 64px rgb(0 0 0 / 0.64), 0 0 0 1px rgb(255 255 255 / 0.12);
 }
 
 @layer base {
@@ -95,7 +250,16 @@
   }
 
   body {
-    @apply bg-background font-sans text-base text-foreground antialiased;
+    @apply bg-shell font-sans text-base text-foreground antialiased;
     word-break: keep-all;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }

@@ -168,3 +168,66 @@ async fn stores_uploaded_pictures_as_png_and_shows_covering_ones_as_jpeg() {
     let garbage = editor.request(reqwest::Method::POST, "/api/images").body("nope").send().await.unwrap();
     assert_eq!(garbage.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn supports_run_output_live_mirror_and_settings() {
+    let editor = Editor::start().await;
+
+    let state = editor.json(reqwest::Method::GET, "/api/state").await;
+    assert_eq!(state["active_profile_id"], "p_default");
+    assert_eq!(state["can_post_events"], true);
+    assert_eq!(state["opens_at_login"], false);
+    assert_eq!(state["native_window"], false);
+
+    // /api/run/{id} returns JSON RunOutcome
+    let run = editor.json(reqwest::Method::POST, "/api/run/b_capture").await;
+    assert!(run.get("output").is_some());
+    let run_fail = editor.request(reqwest::Method::POST, "/api/run/b_exit").send().await.unwrap();
+    assert_eq!(run_fail.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // /api/mirror switches active_profile_id until cleared
+    let mirrored = editor
+        .request(reqwest::Method::PUT, "/api/mirror")
+        .json(&json!({ "profile_id": "p_figma" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mirrored.status(), StatusCode::NO_CONTENT);
+    assert_eq!(editor.json(reqwest::Method::GET, "/api/state").await["active_profile_id"], "p_figma");
+
+    let cleared =
+        editor.request(reqwest::Method::PUT, "/api/mirror").json(&json!({ "profile_id": null })).send().await.unwrap();
+    assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
+    assert_eq!(editor.json(reqwest::Method::GET, "/api/state").await["active_profile_id"], "p_default");
+
+    // /api/settings returns current settings state cleanly even without host hooks
+    let settings = editor
+        .request(reqwest::Method::PUT, "/api/settings")
+        .json(&json!({ "opens_at_login": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(settings.status(), StatusCode::OK);
+    assert_eq!(settings.json::<Value>().await.unwrap()["opens_at_login"], false);
+
+    // /api/events streams live SSE events when profile mirror changes
+    let mut sse = editor.request(reqwest::Method::GET, "/api/events").send().await.unwrap();
+    assert_eq!(sse.status(), StatusCode::OK);
+    assert!(sse.headers()[header::CONTENT_TYPE].to_str().unwrap().contains("text/event-stream"));
+
+    let trigger = editor
+        .request(reqwest::Method::PUT, "/api/mirror")
+        .json(&json!({ "profile_id": "p_figma" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(trigger.status(), StatusCode::NO_CONTENT);
+
+    let chunk = tokio::time::timeout(std::time::Duration::from_secs(3), sse.chunk())
+        .await
+        .expect("sse event arrived")
+        .unwrap()
+        .unwrap();
+    let payload = std::str::from_utf8(&chunk).unwrap();
+    assert!(payload.contains("active_profile_changed") && payload.contains("p_figma"), "unexpected sse: {payload}");
+}

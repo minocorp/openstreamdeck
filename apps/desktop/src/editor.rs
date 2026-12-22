@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc};
+use std::{collections::BTreeMap, convert::Infallible, net::Ipv4Addr, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -6,14 +6,18 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{delete, get, post, put},
 };
+use futures_util::stream;
 use qrcode::{QrCode, render::svg};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast::error::RecvError, oneshot};
 use ts_rs::TS;
 
 use crate::{
@@ -36,6 +40,18 @@ const SECURITY_HEADERS: [(&str, &str); 4] = [
 ];
 
 pub type Picker = Arc<dyn Fn(Pick) -> oneshot::Receiver<Option<String>> + Send + Sync>;
+pub type OpensAtLogin = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type SetOpensAtLogin = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
+pub type RequestPermission = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct HostHooks {
+    pub picker: Option<Picker>,
+    pub opens_at_login: Option<OpensAtLogin>,
+    pub set_opens_at_login: Option<SetOpensAtLogin>,
+    pub request_permission: Option<RequestPermission>,
+    pub native_window: bool,
+}
 
 #[derive(RustEmbed)]
 #[folder = "editor/dist"]
@@ -48,7 +64,7 @@ struct Editor {
     key_hash: [u8; 32],
     host: Arc<str>,
     phone_port: u16,
-    picker: Option<Picker>,
+    hooks: HostHooks,
 }
 
 pub struct Running {
@@ -61,6 +77,11 @@ impl Running {
         let screen = screen.map(|screen| format!("&screen={screen}")).unwrap_or_default();
         format!("http://127.0.0.1:{}/#key={}{screen}", self.port, self.key)
     }
+
+    pub fn native_url(&self, screen: Option<&str>) -> String {
+        let screen = screen.map(|screen| format!("&screen={screen}")).unwrap_or_default();
+        format!("http://127.0.0.1:{}/#key={}&native=1{screen}", self.port, self.key)
+    }
 }
 
 #[derive(Serialize, TS)]
@@ -70,6 +91,35 @@ pub struct EditorState {
     pub previews: BTreeMap<String, Preview>,
     pub desktop_name: String,
     pub platform: Platform,
+    pub active_profile_id: String,
+    pub can_post_events: bool,
+    pub opens_at_login: bool,
+    pub native_window: bool,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct RunOutcome {
+    pub output: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct MirrorRequest {
+    pub profile_id: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsUpdate {
+    pub opens_at_login: Option<bool>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct EditorSettings {
+    pub opens_at_login: bool,
+    pub can_post_events: bool,
 }
 
 #[derive(Serialize, TS)]
@@ -108,6 +158,10 @@ pub struct Problem {
 }
 
 pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> std::io::Result<Running> {
+    start_with_hooks(core, phone_port, HostHooks { picker, ..Default::default() }).await
+}
+
+pub async fn start_with_hooks(core: Arc<Core>, phone_port: u16, hooks: HostHooks) -> std::io::Result<Running> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
     let key = hex::encode(rand::random::<[u8; 32]>());
@@ -116,7 +170,7 @@ pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> 
         key_hash: Sha256::digest(&key).into(),
         host: format!("127.0.0.1:{port}").into(),
         phone_port,
-        picker,
+        hooks,
     };
     let app = router(editor);
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -126,6 +180,7 @@ pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> 
 fn router(editor: Editor) -> Router {
     let api = Router::new()
         .route("/state", get(state))
+        .route("/events", get(events))
         .route("/config", put(update_config))
         .route("/icons", get(builtin_icons))
         .route("/images", post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
@@ -137,6 +192,10 @@ fn router(editor: Editor) -> Router {
         .route("/apps/installed", get(installed_apps))
         .route("/app-icon", get(app_icon))
         .route("/press/{id}", post(press))
+        .route("/run/{id}", post(run_with_output))
+        .route("/mirror", put(mirror))
+        .route("/settings", put(update_settings))
+        .route("/permission", post(request_permission))
         .route("/shortcuts", get(shortcuts))
         .route_layer(middleware::from_fn_with_state(editor.clone(), require_key))
         .route("/images/{id}", get(image));
@@ -196,12 +255,34 @@ fn editor_state(editor: &Editor, config: Arc<Config>) -> EditorState {
         config,
         desktop_name: editor.core.desktop_name.clone(),
         platform: editor.core.os.platform(),
+        active_profile_id: editor.core.active_profile_id(),
+        can_post_events: editor.core.os.can_post_events(),
+        opens_at_login: editor.hooks.opens_at_login.as_ref().is_some_and(|get| get()),
+        native_window: editor.hooks.native_window,
     }
 }
 
 async fn state(State(editor): State<Editor>) -> Json<EditorState> {
     let config = editor.core.config();
     Json(blocking(move || editor_state(&editor, config)).await)
+}
+
+async fn events(State(editor): State<Editor>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+    let rx = editor.core.subscribe_events();
+    let stream = stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    if let Ok(json) = serde_json::to_string(&event) {
+                        return Some((Ok(Event::default().data(json)), rx));
+                    }
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
 async fn update_config(State(editor): State<Editor>, Json(config): Json<Config>) -> Response {
@@ -270,7 +351,7 @@ async fn cancel_pairing(State(editor): State<Editor>) -> StatusCode {
 }
 
 async fn pick(State(editor): State<Editor>, Json(request): Json<PickRequest>) -> Response {
-    let Some(picker) = editor.picker else {
+    let Some(picker) = editor.hooks.picker else {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     };
     Json(Picked { path: picker(request.kind).await.ok().flatten() }).into_response()
@@ -304,6 +385,41 @@ async fn press(State(editor): State<Editor>, Path(id): Path<String>) -> Response
     match editor.core.press(&id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(message) => problem(StatusCode::UNPROCESSABLE_ENTITY, message),
+    }
+}
+
+async fn run_with_output(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
+    match editor.core.run_with_output(&id).await {
+        Ok(output) => Json(RunOutcome { output }).into_response(),
+        Err(message) => problem(StatusCode::UNPROCESSABLE_ENTITY, message),
+    }
+}
+
+async fn mirror(State(editor): State<Editor>, Json(request): Json<MirrorRequest>) -> StatusCode {
+    editor.core.set_preview_profile(request.profile_id);
+    StatusCode::NO_CONTENT
+}
+
+async fn update_settings(State(editor): State<Editor>, Json(update): Json<SettingsUpdate>) -> Response {
+    if let Some(enabled) = update.opens_at_login
+        && let Some(setter) = &editor.hooks.set_opens_at_login
+        && let Err(error) = setter(enabled)
+    {
+        return problem(StatusCode::INTERNAL_SERVER_ERROR, error);
+    }
+    Json(EditorSettings {
+        opens_at_login: editor.hooks.opens_at_login.as_ref().is_some_and(|get| get()),
+        can_post_events: editor.core.os.can_post_events(),
+    })
+    .into_response()
+}
+
+async fn request_permission(State(editor): State<Editor>) -> StatusCode {
+    if let Some(request) = &editor.hooks.request_permission {
+        request();
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_IMPLEMENTED
     }
 }
 

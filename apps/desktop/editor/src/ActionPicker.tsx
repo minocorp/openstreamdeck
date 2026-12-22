@@ -1,93 +1,205 @@
 import {
+  ArrowSquareOutIcon,
+  CameraIcon,
   FolderIcon,
-  FolderOpenIcon,
   GlobeIcon,
   KeyboardIcon,
   LightningIcon,
-  PlayPauseIcon,
-  SkipBackIcon,
-  SkipForwardIcon,
-  SpeakerHighIcon,
-  SpeakerLowIcon,
+  LockIcon,
+  PlayIcon,
+  PlusIcon,
   SpeakerSlashIcon,
-  SquareIcon,
   TerminalWindowIcon,
   TextTIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { api } from "./api";
 import { AppIcon, appName, fileName, isAppPath, useInstalledApps } from "./apps";
-import type { MediaKey } from "./generated/MediaKey";
+import type { InstalledApp } from "./generated/InstalledApp";
 import type { Platform } from "./generated/Platform";
 import { t } from "./i18n";
+import { Inspector, InspectorBody, InspectorHeader, Section } from "./Inspector";
 import type { NewButton } from "./model";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "./ui/command";
+import { Input } from "./ui/input";
 
 export type Pending = "hotkey" | "url";
 export type NewKey = { key: NewButton; pending?: Pending };
 export type Choice = NewKey | (() => Promise<NewKey | null>);
 
-const MEDIA: { key: MediaKey; icon: ReactNode; glyph: string }[] = [
-  { key: "play_pause", icon: <PlayPauseIcon />, glyph: "play-pause" },
-  { key: "previous_track", icon: <SkipBackIcon />, glyph: "skip-back" },
-  { key: "next_track", icon: <SkipForwardIcon />, glyph: "skip-forward" },
-  { key: "volume_down", icon: <SpeakerLowIcon />, glyph: "speaker-low" },
-  { key: "volume_up", icon: <SpeakerHighIcon />, glyph: "speaker-high" },
-  { key: "mute", icon: <SpeakerSlashIcon />, glyph: "speaker-slash" },
-];
-
-export function openKey(path: string, name = appName(path), useAppIcon = isAppPath(path)): NewKey {
-  return { key: { title: name, action: { type: "open", target: path }, ...(useAppIcon ? { icon: { type: "app_icon" } } : {}) } };
+export function openKey(path: string, fallbackTitle = ""): NewButton {
+  return {
+    title: appName(path) || fallbackTitle,
+    action: { type: "open", target: path },
+    icon: isAppPath(path) ? { type: "app_icon" } : undefined,
+  };
 }
 
-async function openPicked(kind: "target" | "folder"): Promise<NewKey | null> {
-  const { path } = await api.pick(kind);
-  return path ? openKey(path, appName(path) || (kind === "folder" ? fileName(path) : ""), isAppPath(path)) : null;
+export function appKey(app: InstalledApp): NewButton {
+  return { title: app.name, action: { type: "open", target: app.path }, icon: { type: "app_icon" } };
 }
 
-// What an empty slot offers: choosing fills in the action, and the icon and name where it can.
-export function ActionPicker({ platform, onChoose }: { platform: Platform; onChoose: (choice: Choice) => void }) {
+export function ActionPicker({
+  platform,
+  onChoose,
+}: {
+  platform: Platform;
+  onChoose: (choice: Choice) => void;
+}) {
   const apps = useInstalledApps();
-  const [shortcuts, setShortcuts] = useState<string[]>([]);
-  useEffect(() => {
-    if (platform !== "macos") return;
-    api.shortcuts().then(setShortcuts, () => setShortcuts([]));
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+
+  const pick = (kind: "target" | "folder"): Choice => async () => {
+    const { path } = await api.pick(kind);
+    return path ? { key: openKey(path, kind === "folder" ? fileName(path) : "") } : null;
+  };
+
+  const actions: { id: string; label: string; icon: typeof KeyboardIcon; choice: Choice }[] = useMemo(() => {
+    const base: { id: string; label: string; icon: typeof KeyboardIcon; choice: Choice }[] = [
+      { id: "hotkey", label: t.actionCards.hotkey, icon: KeyboardIcon, choice: { key: { title: "" }, pending: "hotkey" } },
+      { id: "open", label: t.actionCards.open, icon: ArrowSquareOutIcon, choice: pick("target") },
+      { id: "media", label: t.actionCards.media, icon: PlayIcon, choice: { key: { title: t.media.play_pause, action: { type: "media", key: "play_pause" }, icon: { type: "builtin", name: "play" } } } },
+      { id: "shell", label: t.actionCards.shell, icon: TerminalWindowIcon, choice: { key: { title: "", action: { type: "shell", command: "" }, icon: { type: "builtin", name: "terminal-window" } } } },
+      { id: "text", label: t.actionCards.text, icon: TextTIcon, choice: { key: { title: "", action: { type: "text", text: "" } } } },
+      { id: "folder", label: t.actionCards.folder, icon: FolderIcon, choice: { key: { title: t.actions.folder, folder: { pages: [{ buttons: [] }] } } } },
+    ];
+    if (platform === "macos") {
+      base.push({ id: "shortcut", label: t.actionCards.macos_shortcut, icon: LightningIcon, choice: { key: { title: "", action: { type: "macos_shortcut", name: "" }, icon: { type: "builtin", name: "lightning" } } } });
+    }
+    base.push({ id: "web", label: t.actionCards.web, icon: GlobeIcon, choice: { key: { title: "", action: { type: "open", target: "" }, icon: { type: "builtin", name: "globe" } }, pending: "url" } });
+    return base;
   }, [platform]);
-  const item = (label: string, icon: ReactNode, choice: Choice, value = label) => (
-    <CommandItem key={value} value={value} onSelect={() => onChoose(choice)}>
-      {icon}
-      <span className="truncate">{label}</span>
-    </CommandItem>
+
+  const recipes: { id: string; label: string; icon: typeof CameraIcon; choice: Choice }[] = useMemo(
+    () => [
+      {
+        id: "screenshot",
+        label: t.recipeScreenshot,
+        icon: CameraIcon,
+        choice: {
+          key: {
+            title: t.recipeScreenshot,
+            action: { type: "hotkey", keys: platform === "windows" ? "win+shift+s" : "cmd+shift+4" },
+            icon: { type: "builtin", name: "camera" },
+            background_color: "#2E75CB",
+          },
+        },
+      },
+      {
+        id: "mute",
+        label: t.recipeMute,
+        icon: SpeakerSlashIcon,
+        choice: {
+          key: {
+            title: t.recipeMute,
+            action: { type: "media", key: "mute" },
+            icon: { type: "builtin", name: "speaker-slash" },
+            background_color: "#C35047",
+          },
+        },
+      },
+      {
+        id: "lock",
+        label: t.recipeLockScreen,
+        icon: LockIcon,
+        choice: {
+          key: {
+            title: t.recipeLockScreen,
+            action: { type: "hotkey", keys: platform === "windows" ? "win+l" : "ctrl+cmd+q" },
+            icon: { type: "builtin", name: "lock" },
+          },
+        },
+      },
+    ],
+    [platform],
   );
+
+  const filteredActions = useMemo(() => (needle ? actions.filter((item) => item.label.toLowerCase().includes(needle)) : actions), [actions, needle]);
+  const filteredRecipes = useMemo(() => (needle ? recipes.filter((item) => item.label.toLowerCase().includes(needle)) : recipes), [recipes, needle]);
+  const filteredApps = useMemo(
+    () => (needle ? apps.filter((app) => app.name.toLowerCase().includes(needle) || app.bundle_id.toLowerCase().includes(needle)).slice(0, 12) : apps.slice(0, 6)),
+    [apps, needle],
+  );
+
   return (
-    <Command>
-      <CommandInput placeholder={t.searchActions} autoFocus />
-      <CommandList className="mt-1">
-        <CommandEmpty>{t.noActions}</CommandEmpty>
-        <CommandGroup heading={t.action}>
-          {item(t.actions.hotkey, <KeyboardIcon />, { key: { title: "" }, pending: "hotkey" })}
-          {item(t.actions.text, <TextTIcon />, { key: { title: "", action: { type: "text", text: "" } } })}
-          {item(t.actions.shell, <TerminalWindowIcon />, { key: { title: "", action: { type: "shell", command: "" } } })}
-          {item(t.openWeb, <GlobeIcon />, { key: { title: "", icon: { type: "builtin", name: "globe" }, action: { type: "open", target: "" } }, pending: "url" })}
-          {item(t.actions.folder, <FolderIcon />, { key: { title: "", folder: { pages: [{ buttons: [] }] } } })}
-          {item(t.blankKey, <SquareIcon />, { key: { title: "" } })}
-        </CommandGroup>
-        <CommandGroup heading={t.apps}>
-          {apps.map((app) => item(app.name, <AppIcon path={app.path} />, openKey(app.path, app.name, true), app.name + " " + app.path))}
-          {item(t.otherItem, <FolderOpenIcon />, () => openPicked("target"))}
-          {platform === "windows" && item(t.otherFolder, <FolderOpenIcon />, () => openPicked("folder"))}
-        </CommandGroup>
-        <CommandGroup heading={t.actions.media}>
-          {MEDIA.map((media) =>
-            item(t.media[media.key], media.icon, { key: { title: "", icon: { type: "builtin", name: media.glyph }, action: { type: "media", key: media.key } } }),
-          )}
-        </CommandGroup>
-        {shortcuts.length > 0 && (
-          <CommandGroup heading={t.actions.macos_shortcut}>
-            {shortcuts.map((name) => item(name, <LightningIcon />, { key: { title: name, action: { type: "macos_shortcut", name } } }, "shortcut " + name))}
-          </CommandGroup>
+    <Inspector>
+      <InspectorHeader>
+        <span className="grid size-6 shrink-0 place-items-center rounded-[22.37%] bg-key text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14)]">
+          <PlusIcon className="size-3.5" />
+        </span>
+        <span className="text-base font-semibold tracking-[-0.01em]">{t.addKey}</span>
+      </InspectorHeader>
+
+      <InspectorBody>
+        <Input
+          type="search"
+          autoFocus
+          placeholder={t.searchActions}
+          aria-label={t.searchActions}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+
+        {filteredActions.length > 0 && (
+          <Section title={t.action}>
+            <div className="grid grid-cols-2 gap-1.5">
+              {filteredActions.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="flex h-9 cursor-default items-center gap-2 rounded-lg border bg-field px-2.5 text-left text-sm font-medium text-foreground shadow-control transition-colors outline-none hover:border-input-hover hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                    onClick={() => onChoose(item.choice)}
+                  >
+                    <Icon className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
         )}
-      </CommandList>
-    </Command>
+
+        {filteredRecipes.length > 0 && (
+          <Section title={t.recipes} separated>
+            <div className="grid gap-0.5">
+              {filteredRecipes.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-md px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                    onClick={() => onChoose(item.choice)}
+                  >
+                    <Icon className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+        )}
+
+        {filteredApps.length > 0 && (
+          <Section title={t.apps} separated>
+            <div className="grid gap-0.5">
+              {filteredApps.map((app) => (
+                <button
+                  key={app.path}
+                  type="button"
+                  className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-md px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                  onClick={() => onChoose({ key: appKey(app) })}
+                >
+                  <AppIcon path={app.path} className="size-4" />
+                  <span className="min-w-0 truncate">{app.name}</span>
+                </button>
+              ))}
+            </div>
+          </Section>
+        )}
+      </InspectorBody>
+    </Inspector>
   );
 }
