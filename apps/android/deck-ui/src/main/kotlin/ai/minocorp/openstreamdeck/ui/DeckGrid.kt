@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -30,16 +31,32 @@ data class DeckGridMetrics(
             val side = floor(max(0f, min(w, h))).toInt()
             return DeckGridMetrics(columns = safeColumns, rows = safeRows, side = side)
         }
+
+        /** Adaptive gap between keys that tightens on dense grids so keys stay comfortable to hit. */
+        fun spacing(
+            columns: Int,
+            rows: Int,
+            compact: Boolean,
+        ): Dp {
+            val dense = max(columns, rows)
+            if (compact) {
+                if (dense >= 8) return 6.dp
+                if (dense >= 6) return 8.dp
+                return DeckSpacing.md
+            }
+            if (dense >= 7) return 10.dp
+            return DeckSpacing.md
+        }
     }
 }
 
 /** Square keys on a fixed grid, centered in the available space. Children fill in reading order. */
 @Composable
 fun DeckGrid(
+    modifier: Modifier = Modifier,
     columns: Int = 5,
     rows: Int = 3,
     spacing: Dp = DeckSpacing.md,
-    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Layout(content = content, modifier = modifier) { measurables, constraints ->

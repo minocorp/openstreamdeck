@@ -2,6 +2,7 @@
 <resources>
     <string name="deck_ui_button">버튼</string>
     <string name="deck_ui_opens_folder">폴더 열기</string>
+    <string name="deck_ui_closes_folder">폴더 닫기</string>
     <string name="deck_ui_running">실행 중</string>
     <string name="deck_ui_done">완료</string>
     <string name="deck_ui_failed">실패</string>

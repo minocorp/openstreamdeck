@@ -1,5 +1,6 @@
 package ai.minocorp.openstreamdeck.ui
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +36,15 @@ class DeckGridMetricsTest {
             assertTrue(metrics.columns * metrics.side + (metrics.columns - 1) * 12 <= 358)
             assertTrue(metrics.rows * metrics.side + (metrics.rows - 1) * 12 <= 640)
         }
+    }
+
+    @Test
+    fun adaptiveSpacingTightensForDenseGrids() {
+        assertEquals(12.dp, DeckGridMetrics.spacing(columns = 5, rows = 3, compact = true))
+        assertEquals(8.dp, DeckGridMetrics.spacing(columns = 6, rows = 4, compact = true))
+        assertEquals(6.dp, DeckGridMetrics.spacing(columns = 8, rows = 4, compact = true))
+        assertEquals(12.dp, DeckGridMetrics.spacing(columns = 6, rows = 4, compact = false))
+        assertEquals(10.dp, DeckGridMetrics.spacing(columns = 8, rows = 4, compact = false))
     }
 }
 

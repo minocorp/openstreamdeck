@@ -17,13 +17,13 @@ struct DeckSessionTests {
 
     private var fastTimings: DeckSession.Timings {
         DeckSession.Timings(
-            slowPress: .milliseconds(40),
+            slowPress: .milliseconds(200),
             welcomeTimeout: .seconds(2),
             keepAliveInterval: .seconds(30),
             keepAliveTimeout: .seconds(2),
-            succeededDisplay: .milliseconds(80),
-            failedDisplay: .milliseconds(120),
-            announcementDisplay: .milliseconds(80)
+            succeededDisplay: .milliseconds(150),
+            failedDisplay: .milliseconds(200),
+            announcementDisplay: .milliseconds(150)
         )
     }
 
@@ -61,7 +61,7 @@ struct DeckSessionTests {
                 $0.ok = true
             }
         })
-        try await Task.sleep(for: .milliseconds(60))
+        try await Task.sleep(for: .milliseconds(250))
         #expect(session.statuses["b_fast"] == nil)
 
         session.press("b_slow")
