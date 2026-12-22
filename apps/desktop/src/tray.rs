@@ -6,7 +6,7 @@ use std::{
 use anyhow::Context;
 use openstreamdeck::{
     app::{Core, Paths},
-    editor::Picker,
+    editor::{HostHooks, Picker},
     i18n::Lang,
     os::{Native, Pick},
     server::{self, Services},
@@ -15,7 +15,7 @@ use resvg::{tiny_skia, usvg};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tao::{
-    event::{Event, StartCause},
+    event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
 };
 use tokio::sync::oneshot;
@@ -26,7 +26,7 @@ use tray_icon::{
     menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use crate::updater::Updater;
+use crate::{updater::Updater, window::EditorWindow};
 
 const PERMISSION_CHECK: Duration = Duration::from_secs(2);
 const ICON_PIXELS: u32 = if cfg!(target_os = "windows") { 32 } else { 25 };
@@ -38,6 +38,9 @@ enum UserEvent {
     Tray(TrayIconEvent),
     Theme,
     Pick(Pick, oneshot::Sender<Option<String>>),
+    SyncLoginCheck(bool),
+    NativeDrop { paths: Vec<String>, x: i32, y: i32 },
+    WindowIpc(String),
     Sessions,
     Update(Option<String>),
     Quit,
@@ -160,7 +163,23 @@ pub fn run() -> anyhow::Result<()> {
         },
     );
 
-    let services = runtime.block_on(server::start(core.clone(), Some(picker)))?;
+    let hooks = HostHooks {
+        picker: Some(picker),
+        opens_at_login: Some(Arc::new(Native::opens_at_login)),
+        set_opens_at_login: Some({
+            let proxy = proxy.clone();
+            Arc::new(move |enabled| {
+                Native::set_opens_at_login(enabled)?;
+                let actual = Native::opens_at_login();
+                let _ = proxy.send_event(UserEvent::SyncLoginCheck(actual));
+                Ok(())
+            })
+        }),
+        request_permission: Some(Arc::new(Native::request_post_events)),
+        native_window: true,
+    };
+
+    let services = runtime.block_on(server::start_with_hooks(core.clone(), hooks))?;
     runtime.spawn({
         let mut sessions = core.sessions();
         let proxy = proxy.clone();
@@ -185,15 +204,36 @@ pub fn run() -> anyhow::Result<()> {
     });
 
     let mut items = Items::new(lang, updater.is_some())?;
+    let mut editor_window: Option<EditorWindow> = None;
     // A key input permission granted while the app runs takes effect only after a relaunch, so the app restarts
     // itself once when it notices one.
     let mut restart_when_trusted = Native::NEEDS_PERMISSION_POLL && !Native::trusted();
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         let _keep = (&runtime, &front_app_observer, &theme_observer, &lock);
         *control_flow = if Native::NEEDS_PERMISSION_POLL {
             ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK)
         } else {
             ControlFlow::Wait
+        };
+        let open_editor = |window_slot: &mut Option<EditorWindow>, screen: Option<&str>| {
+            let url = services.editor.native_url(screen);
+            let drop_proxy = proxy.clone();
+            let ipc_proxy = proxy.clone();
+            if let Err(error) = EditorWindow::open_or_focus(
+                window_slot,
+                target,
+                &url,
+                screen,
+                move |paths, x, y| {
+                    let _ = drop_proxy.send_event(UserEvent::NativeDrop { paths, x, y });
+                },
+                move |message| {
+                    let _ = ipc_proxy.send_event(UserEvent::WindowIpc(message));
+                },
+            ) {
+                tracing::warn!("native editor window failed ({error}); opening in browser");
+                Native::open_url(&services.editor.url(screen));
+            }
         };
         match event {
             Event::NewEvents(StartCause::Init) => {
@@ -216,6 +256,7 @@ pub fn run() -> anyhow::Result<()> {
                     match Native::relaunch_after_exit() {
                         Ok(()) => {
                             tracing::info!("restarting so key input is allowed");
+                            EditorWindow::close(&mut editor_window);
                             quit(&services, &mut items, control_flow);
                             return;
                         }
@@ -223,6 +264,13 @@ pub fn run() -> anyhow::Result<()> {
                     }
                 }
                 items.show_permission(!allowed);
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. }
+                if editor_window.as_ref().is_some_and(|window| window.id() == window_id) =>
+            {
+                // Destroy the WebView on close so the tray app returns to ~20MB idle memory.
+                EditorWindow::close(&mut editor_window);
+                core.set_preview_profile(None);
             }
             Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
             Event::UserEvent(UserEvent::Theme) => {
@@ -241,22 +289,36 @@ pub fn run() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::Pick(kind, reply)) => {
                 let _ = reply.send(Native::pick(kind));
             }
+            Event::UserEvent(UserEvent::SyncLoginCheck(checked)) => {
+                items.login.set_checked(checked);
+            }
+            Event::UserEvent(UserEvent::NativeDrop { paths, x, y }) => {
+                if let Some(window) = &editor_window {
+                    window.dispatch_drop(&paths, x, y);
+                }
+            }
+            Event::UserEvent(UserEvent::WindowIpc(message)) => {
+                if let Some(window) = &editor_window {
+                    window.handle_ipc(&message);
+                }
+            }
             Event::UserEvent(UserEvent::Tray(TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             })) => {
-                Native::open_url(&services.editor.url(None));
+                open_editor(&mut editor_window, None);
             }
             Event::UserEvent(UserEvent::Quit) => {
+                EditorWindow::close(&mut editor_window);
                 quit(&services, &mut items, control_flow);
             }
             Event::UserEvent(UserEvent::Menu(event)) => {
                 let id = event.id();
                 if id == items.open_editor.id() {
-                    Native::open_url(&services.editor.url(None));
+                    open_editor(&mut editor_window, None);
                 } else if id == items.connect.id() {
-                    Native::open_url(&services.editor.url(Some("pair")));
+                    open_editor(&mut editor_window, Some("pair"));
                 } else if id == items.permission.id() {
                     Native::request_post_events();
                 } else if id == items.login.id() {
@@ -269,6 +331,7 @@ pub fn run() -> anyhow::Result<()> {
                 {
                     updater.check_for_updates();
                 } else if id == items.quit.id() {
+                    EditorWindow::close(&mut editor_window);
                     quit(&services, &mut items, control_flow);
                 }
             }
