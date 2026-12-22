@@ -9,7 +9,7 @@ use mdns_sd::ServiceDaemon;
 use crate::{
     app::Core,
     discovery,
-    editor::{self, Picker},
+    editor::{self, HostHooks, Picker},
     phone,
 };
 
@@ -31,6 +31,10 @@ impl Services {
 }
 
 pub async fn start(core: Arc<Core>, picker: Option<Picker>) -> std::io::Result<Services> {
+    start_with_hooks(core, HostHooks { picker, ..Default::default() }).await
+}
+
+pub async fn start_with_hooks(core: Arc<Core>, hooks: HostHooks) -> std::io::Result<Services> {
     let phone = TcpListener::bind((Ipv4Addr::UNSPECIFIED, core.config().port())).and_then(|listener| {
         let port = listener.local_addr()?.port();
         let server = core.clone();
@@ -47,6 +51,6 @@ pub async fn start(core: Arc<Core>, picker: Option<Picker>) -> std::io::Result<S
             .ok(),
         Err(_) => None,
     };
-    let editor = editor::start(core, *phone.as_ref().unwrap_or(&0), picker).await?;
+    let editor = editor::start_with_hooks(core, *phone.as_ref().unwrap_or(&0), hooks).await?;
     Ok(Services { phone, editor, discovery })
 }
