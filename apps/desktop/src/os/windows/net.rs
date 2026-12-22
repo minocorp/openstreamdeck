@@ -14,6 +14,15 @@ use windows::Win32::{
 
 use super::pwstr_to_string;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct AddressCandidate {
+    is_virtual: bool,
+    is_tunnel: bool,
+    no_gateway: bool,
+    not_private: bool,
+    ip: Ipv4Addr,
+}
+
 /// Lists local IPv4 addresses, prioritizing physical LAN/Wi-Fi adapters with a default gateway over VPN/Tailscale
 /// tunnels and virtual NICs such as WSL, Hyper-V, or Docker switches so phones connect on the first candidate IP.
 pub fn local_addresses() -> Option<Vec<Ipv4Addr>> {
@@ -46,7 +55,7 @@ pub fn local_addresses() -> Option<Vec<Ipv4Addr>> {
         return None;
     }
 
-    let mut candidates: Vec<((bool, bool, bool, bool, Ipv4Addr), Ipv4Addr)> = Vec::new();
+    let mut candidates: Vec<AddressCandidate> = Vec::new();
     let mut current = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
     while !current.is_null() {
         let adapter = unsafe { &*current };
@@ -89,15 +98,21 @@ pub fn local_addresses() -> Option<Vec<Ipv4Addr>> {
             let ipv4 = unsafe { &*sockaddr.cast::<SOCKADDR_IN>() };
             let ip = Ipv4Addr::from(u32::from_be(unsafe { ipv4.sin_addr.S_un.S_addr }));
             if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
-                candidates.push(((is_virtual, is_tunnel, !has_gateway, !ip.is_private(), ip), ip));
+                candidates.push(AddressCandidate {
+                    is_virtual,
+                    is_tunnel,
+                    no_gateway: !has_gateway,
+                    not_private: !ip.is_private(),
+                    ip,
+                });
             }
         }
     }
     if candidates.is_empty() {
         return None;
     }
-    candidates.sort_by_key(|(rank, _)| *rank);
-    let mut addresses: Vec<Ipv4Addr> = candidates.into_iter().map(|(_, ip)| ip).collect();
+    candidates.sort();
+    let mut addresses: Vec<Ipv4Addr> = candidates.into_iter().map(|candidate| candidate.ip).collect();
     addresses.dedup();
     Some(addresses)
 }
