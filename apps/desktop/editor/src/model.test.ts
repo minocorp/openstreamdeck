@@ -6,21 +6,26 @@ import {
   addProfile,
   allIds,
   changedButton,
+  copyButtonToProfile,
   countButtons,
   duplicateButton,
   duplicateProfile,
   findButton,
+  groupButtonsIntoFolder,
   insertCopy,
   locateButton,
   moveButton,
+  moveButtonToPage,
   moveProfile,
   neighbor,
   pagesAt,
   removeButton,
+  removeButtons,
   removePage,
   removeProfile,
   resizeGrid,
   updateButton,
+  updateButtons,
   type Place,
 } from "./model";
 
@@ -182,5 +187,32 @@ describe("model", () => {
     const without = removeProfile(config, "p1")!;
     expect(without.default_profile_id).toBe("p2");
     expect(removeProfile(without, "p2")).toBeNull();
+  });
+
+  test("bulk updates, removes, groups into folders, copies across profiles, and moves to pages", () => {
+    const config = sample();
+    const colored = updateButtons(config, ["a", "b"], (button) => ({ ...button, background_color: "#2E75CB" }));
+    expect(findButton(colored, "a")?.background_color).toBe("#2E75CB");
+    expect(findButton(colored, "b")?.background_color).toBe("#2E75CB");
+    expect(findButton(colored, "c")?.background_color).toBeUndefined();
+
+    const pruned = removeButtons(config, ["a", "b"]);
+    expect(cells(pruned)).toEqual(["f@7"]);
+
+    const grouped = groupButtonsIntoFolder(config, root, ["a", "b"], "Actions")!;
+    const created = findButton(grouped.config, grouped.id)!;
+    expect(created.slot).toBe(0);
+    expect(created.title).toBe("Actions");
+    expect(created.folder?.pages[0]?.buttons.map((b) => b.id + "@" + b.slot)).toEqual(["a@1", "b@2"]);
+    expect(cells(grouped.config)).toEqual([grouped.id + "@0", "f@7"]);
+
+    const copied = copyButtonToProfile(config, "a", "p2")!;
+    expect(findButton(copied.config, copied.id)?.title).toBe("A");
+    expect(cells(copied.config, { profileId: "p2", folders: [] })).toEqual([copied.id + "@0"]);
+
+    const movedPage = moveButtonToPage(config, root, "a", 1)!;
+    expect(cells(movedPage, root, 0)).toEqual(["b@1", "f@7"]);
+    expect(cells(movedPage, root, 1)).toEqual(["a@0"]);
+    expect(moveButtonToPage(config, root, "a", 0)).toBeNull();
   });
 });

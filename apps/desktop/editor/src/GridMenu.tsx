@@ -30,28 +30,28 @@ export function GridMenu({ grid, onChange }: { grid: Grid; onChange: (grid: Grid
     <Popover onOpenChange={(open) => open || setMoved(0)}>
       <PopoverTrigger
         aria-label={t.grid}
-        className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-deck-muted tabular-nums outline-none hover:text-deck-foreground focus-visible:ring-2 focus-visible:ring-deck-foreground/50 data-popup-open:text-deck-foreground"
+        className="inline-flex h-6 shrink-0 cursor-default items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground tabular-nums transition-colors duration-100 outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus/45 data-popup-open:bg-accent data-popup-open:text-foreground"
       >
-        <GridFourIcon className="size-4" />
+        <GridFourIcon className="size-3.5" />
         {grid.columns} × {grid.rows}
       </PopoverTrigger>
       <PopoverContent align="end" className="grid w-72 gap-3 p-3">
         <h3 className="text-sm font-semibold">{t.grid}</h3>
-        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={t.grid}>
+        <div className="grid grid-cols-4 gap-1" role="group" aria-label={t.grid}>
           {PRESETS.map((preset) => (
             <button
               key={preset.name}
               type="button"
               aria-pressed={same(preset.grid, grid)}
               className={cn(
-                "grid justify-items-center gap-1 rounded-md px-1 py-2 text-xs outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40",
-                same(preset.grid, grid) && "bg-secondary font-semibold",
+                "grid cursor-default justify-items-center gap-1 rounded-md px-1 py-2 text-xs text-muted-foreground transition-colors duration-100 outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus/45",
+                same(preset.grid, grid) && "bg-accent font-semibold text-foreground",
               )}
               onClick={() => apply(preset.grid)}
             >
               <Shape grid={preset.grid} />
               <span>{t.gridPresets[preset.name]}</span>
-              <span className="text-muted-foreground tabular-nums">
+              <span className="text-faint tabular-nums">
                 {preset.grid.columns} × {preset.grid.rows}
               </span>
             </button>
@@ -59,7 +59,7 @@ export function GridMenu({ grid, onChange }: { grid: Grid; onChange: (grid: Grid
         </div>
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
           <SelectField label={t.columns} value={String(grid.columns)} options={SIDES} onChange={(value) => apply({ ...grid, columns: Number(value) })} />
-          <span className="text-muted-foreground" aria-hidden="true">
+          <span className="text-faint" aria-hidden="true">
             ×
           </span>
           <SelectField label={t.rows} value={String(grid.rows)} options={SIDES} onChange={(value) => apply({ ...grid, rows: Number(value) })} />

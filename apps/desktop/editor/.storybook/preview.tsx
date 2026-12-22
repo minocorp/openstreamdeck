@@ -9,17 +9,21 @@ const preview: Preview = {
         icon: "mirror",
         dynamicTitle: true,
         items: [
-          { value: "light dark", title: "System" },
+          { value: "system", title: "System" },
           { value: "light", title: "Light" },
           { value: "dark", title: "Dark" },
         ],
       },
     },
   },
-  initialGlobals: { scheme: "light dark" },
+  initialGlobals: { scheme: "system" },
   decorators: [
     (Story, { globals }) => {
-      document.documentElement.style.colorScheme = globals.scheme;
+      if (globals.scheme === "light" || globals.scheme === "dark") {
+        document.documentElement.dataset.theme = globals.scheme;
+      } else {
+        delete document.documentElement.dataset.theme;
+      }
       return <Story />;
     },
   ],

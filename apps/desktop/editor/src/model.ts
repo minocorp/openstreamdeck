@@ -119,8 +119,78 @@ export function updateButton(config: Config, id: string, update: (button: Button
   return mapProfiles(config, (pages) => transform(pages, (button) => (button.id === id ? update(button) : button)));
 }
 
+export function updateButtons(config: Config, ids: Iterable<string>, update: (button: Button) => Button): Config {
+  const set = new Set(ids);
+  if (set.size === 0) return config;
+  return mapProfiles(config, (pages) => transform(pages, (button) => (set.has(button.id) ? update(button) : button)));
+}
+
 export function removeButton(config: Config, id: string): Config {
   return mapProfiles(config, (pages) => transform(pages, (button) => (button.id === id ? null : button)));
+}
+
+export function removeButtons(config: Config, ids: Iterable<string>): Config {
+  const set = new Set(ids);
+  if (set.size === 0) return config;
+  return mapProfiles(config, (pages) => transform(pages, (button) => (set.has(button.id) ? null : button)));
+}
+
+export function groupButtonsIntoFolder(config: Config, place: Place, ids: string[], title: string): { config: Config; id: string } | null {
+  const pages = pagesAt(config, place);
+  if (!pages) return null;
+  const set = new Set(ids);
+  const picked: { page: number; button: Button }[] = [];
+  pages.forEach((page, pageIndex) => {
+    for (const button of sorted(page.buttons)) {
+      if (set.has(button.id) && !button.folder) picked.push({ page: pageIndex, button });
+    }
+  });
+  if (picked.length < 2) return null;
+  const anchor = picked[0];
+  if (!anchor) return null;
+  const taken = allIds(config);
+  const folderId = newId("b", taken);
+  const size = cellCount(config.grid);
+  let folderPages: Page[] = [{ buttons: [] }];
+  for (const { button } of picked) {
+    folderPages = put(folderPages, button, 1, size).pages;
+  }
+  const folderButton: Button = {
+    id: folderId,
+    slot: anchor.button.slot,
+    title,
+    folder: { pages: folderPages },
+  };
+  const stripped = removeButtons(config, picked.map(({ button }) => button.id));
+  const next = updatePagesAt(stripped, place, (current) =>
+    current.map((page, index) => (index === anchor.page ? { buttons: sorted([...page.buttons, folderButton]) } : page)),
+  );
+  return { config: next, id: folderId };
+}
+
+export function copyButtonToProfile(config: Config, id: string, targetProfileId: string): { config: Config; id: string } | null {
+  const source = findButton(config, id);
+  if (!source || !profileOf(config, targetProfileId)) return null;
+  return insertCopy(config, { profileId: targetProfileId, folders: [] }, source, { page: 0, slot: 0 });
+}
+
+export function moveButtonToPage(config: Config, place: Place, id: string, targetPage: number): Config | null {
+  const pages = pagesAt(config, place);
+  if (!pages || !pages[targetPage]) return null;
+  const fromPage = pages.findIndex((page) => page.buttons.some((button) => button.id === id));
+  const button = pages[fromPage]?.buttons.find((existing) => existing.id === id);
+  if (!button || fromPage === targetPage) return null;
+  const first = firstSlot(place);
+  const size = cellCount(config.grid);
+  let free = -1;
+  for (let slot = first; slot < size; slot++) {
+    if (!buttonAt(pages[targetPage], slot)) {
+      free = slot;
+      break;
+    }
+  }
+  if (free < 0) return null;
+  return moveButton(config, place, id, { kind: "slot", page: targetPage, slot: free });
 }
 
 function mapPagesAt(pages: Page[], folders: string[], update: (pages: Page[]) => Page[]): Page[] {

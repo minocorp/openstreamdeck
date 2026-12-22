@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, describe } from "./api";
+import { api, describe, launch } from "./api";
 import type { Config } from "./generated/Config";
 import type { Platform } from "./generated/Platform";
 import type { Preview } from "./generated/Preview";
@@ -15,12 +15,23 @@ export function useDocument() {
   const [config, setConfig] = useState<Config | null>(null);
   const [previews, setPreviews] = useState<Record<string, Preview>>({});
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
+  const [activeProfileId, setActiveProfileId] = useState<string>("");
+  const [canPostEvents, setCanPostEvents] = useState<boolean>(true);
+  const [opensAtLogin, setOpensAtLogin] = useState<boolean>(false);
+  const [nativeWindow, setNativeWindow] = useState<boolean>(launch.native);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [historyCounts, setHistoryCounts] = useState<{ past: number; future: number }>({ past: 0, future: 0 });
   const [error, setError] = useState<string | null>(null);
+
   const current = useRef<Config | null>(null);
   const past = useRef<Config[]>([]);
   const future = useRef<Config[]>([]);
   const lastMerge = useRef<{ key: string; at: number } | null>(null);
   const queue = useRef<{ busy: boolean; next: Config | null }>({ busy: false, next: null });
+
+  const syncHistory = useCallback(() => {
+    setHistoryCounts({ past: past.current.length, future: future.current.length });
+  }, []);
 
   useEffect(() => {
     api.state().then(
@@ -29,6 +40,10 @@ export function useDocument() {
         setConfig(state.config);
         setPreviews(state.previews);
         setPlatform(state.platform);
+        setActiveProfileId(state.active_profile_id);
+        setCanPostEvents(state.can_post_events);
+        setOpensAtLogin(state.opens_at_login);
+        setNativeWindow(state.native_window || launch.native);
       },
       (failure: unknown) => setError(describe(failure)),
     );
@@ -39,18 +54,23 @@ export function useDocument() {
     pending.next = config;
     if (pending.busy) return;
     pending.busy = true;
+    setSaving(true);
     while (pending.next) {
       const next = pending.next;
       pending.next = null;
       try {
         const saved = await api.save(next);
-        if (!pending.next) setPreviews(saved.previews);
+        if (!pending.next) {
+          setPreviews(saved.previews);
+          setActiveProfileId(saved.active_profile_id);
+        }
         setError(null);
       } catch (failure) {
         setError(describe(failure));
       }
     }
     pending.busy = false;
+    setSaving(false);
   }, []);
 
   const apply = useCallback(
@@ -75,9 +95,10 @@ export function useDocument() {
       }
       future.current = [];
       lastMerge.current = merge === undefined ? null : { key: merge, at: now };
+      syncHistory();
       apply(next);
     },
-    [apply],
+    [apply, syncHistory],
   );
 
   const step = useCallback(
@@ -88,14 +109,34 @@ export function useDocument() {
       from.current = from.current.slice(0, -1);
       to.current = [...to.current, base];
       lastMerge.current = null;
+      syncHistory();
       apply(target);
       return { before: base, after: target };
     },
-    [apply],
+    [apply, syncHistory],
   );
 
   const undo = useCallback(() => step(past, future), [step]);
   const redo = useCallback(() => step(future, past), [step]);
 
-  return { config, previews, platform, error, setError, change, undo, redo };
+  return {
+    config,
+    previews,
+    platform,
+    activeProfileId,
+    setActiveProfileId,
+    canPostEvents,
+    setCanPostEvents,
+    opensAtLogin,
+    setOpensAtLogin,
+    nativeWindow,
+    saving,
+    canUndo: historyCounts.past > 0,
+    canRedo: historyCounts.future > 0,
+    error,
+    setError,
+    change,
+    undo,
+    redo,
+  };
 }

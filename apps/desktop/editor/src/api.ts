@@ -1,27 +1,43 @@
 import type { Config } from "./generated/Config";
 import type { DeviceInfo } from "./generated/DeviceInfo";
+import type { EditorEvent } from "./generated/EditorEvent";
+import type { EditorSettings } from "./generated/EditorSettings";
 import type { EditorState } from "./generated/EditorState";
 import type { InstalledApp } from "./generated/InstalledApp";
+import type { MirrorRequest } from "./generated/MirrorRequest";
 import type { PairingQr } from "./generated/PairingQr";
 import type { Pick as PickKind } from "./generated/Pick";
 import type { Picked } from "./generated/Picked";
 import type { PickRequest } from "./generated/PickRequest";
 import type { Problem } from "./generated/Problem";
+import type { RunOutcome } from "./generated/RunOutcome";
 import type { RunningApp } from "./generated/RunningApp";
+import type { SettingsUpdate } from "./generated/SettingsUpdate";
 import type { Uploaded } from "./generated/Uploaded";
 import { t } from "./i18n";
 import { detectPlatform } from "./platform";
 
 const KEY_STORAGE = "openstreamdeck.key";
+const NATIVE_STORAGE = "openstreamdeck.native";
 
-function readLaunch(): { key: string | null; screen: string | null } {
+function readLaunch(): { key: string | null; screen: string | null; native: boolean } {
   const params = new URLSearchParams(location.hash.slice(1));
   const key = params.get("key");
+  const nativeParam = params.get("native");
   if (key) {
     sessionStorage.setItem(KEY_STORAGE, key);
+  }
+  if (nativeParam === "1") {
+    sessionStorage.setItem(NATIVE_STORAGE, "1");
+  }
+  if (key || nativeParam) {
     history.replaceState(null, "", location.pathname);
   }
-  return { key: key ?? sessionStorage.getItem(KEY_STORAGE), screen: params.get("screen") };
+  return {
+    key: key ?? sessionStorage.getItem(KEY_STORAGE),
+    screen: params.get("screen"),
+    native: nativeParam === "1" || sessionStorage.getItem(NATIVE_STORAGE) === "1",
+  };
 }
 
 export const launch = readLaunch();
@@ -74,9 +90,72 @@ export const api = {
   apps: () => call<RunningApp[]>("GET", "/apps"),
   installedApps: () => call<InstalledApp[]>("GET", "/apps/installed"),
   press: (id: string) => call<void>("POST", `/press/${encodeURIComponent(id)}`),
+  run: (id: string) => call<RunOutcome>("POST", `/run/${encodeURIComponent(id)}`),
+  mirror: (profileId: string | null) => call<void>("PUT", "/mirror", JSON.stringify({ profile_id: profileId } satisfies MirrorRequest), json),
+  updateSettings: (update: SettingsUpdate) => call<EditorSettings>("PUT", "/settings", JSON.stringify(update), json),
+  requestPermission: () => call<void>("POST", "/permission"),
   shortcuts: () => call<string[]>("GET", "/shortcuts"),
   upload: (file: Blob) => call<Uploaded>("POST", "/images", file, "application/octet-stream"),
 };
+
+export function subscribeEvents(onEvent: (event: EditorEvent) => void): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  let retryTimer: number | null = null;
+
+  const connect = async () => {
+    if (stopped) return;
+    controller = new AbortController();
+    try {
+      const response = await fetch("/api/events", {
+        headers: { "x-editor-key": launch.key ?? "", accept: "text/event-stream" },
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        if (response.status === 401) return;
+        throw new Error("sse failed");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (!stopped) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const raw = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          for (const line of raw.split("\n")) {
+            if (line.startsWith("data:")) {
+              const payload = line.slice(5).trim();
+              if (!payload) continue;
+              try {
+                onEvent(JSON.parse(payload) as EditorEvent);
+              } catch {
+                // Ignore malformed event chunks.
+              }
+            }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+    } catch {
+      // Reconnect quietly on network interruption.
+    }
+    if (!stopped) {
+      retryTimer = window.setTimeout(() => void connect(), 2500);
+    }
+  };
+
+  void connect();
+
+  return () => {
+    stopped = true;
+    controller?.abort();
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+  };
+}
 
 export function imageUrl(id: string): string {
   return `/api/images/${id}`;
