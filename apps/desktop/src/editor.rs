@@ -17,10 +17,10 @@ use tokio::sync::oneshot;
 use ts_rs::TS;
 
 use crate::{
-    app::{self, ConfigError, Core, DeviceInfo},
+    app::{self, ConfigError, Core, DeviceInfo, Preview},
     config::Config,
     icons, images,
-    os::{InstalledApp, Pick, RunningApp},
+    os::{InstalledApp, Pick, Platform, RunningApp},
 };
 
 pub const KEY_HEADER: &str = "x-editor-key";
@@ -67,8 +67,9 @@ impl Running {
 #[ts(export)]
 pub struct EditorState {
     pub config: Arc<Config>,
-    pub previews: BTreeMap<String, String>,
+    pub previews: BTreeMap<String, Preview>,
     pub desktop_name: String,
+    pub platform: Platform,
 }
 
 #[derive(Serialize, TS)]
@@ -190,7 +191,12 @@ async fn asset(uri: Uri) -> Response {
 }
 
 fn editor_state(editor: &Editor, config: Arc<Config>) -> EditorState {
-    EditorState { previews: editor.core.previews(&config), config, desktop_name: editor.core.desktop_name.clone() }
+    EditorState {
+        previews: editor.core.previews(&config),
+        config,
+        desktop_name: editor.core.desktop_name.clone(),
+        platform: editor.core.os.platform(),
+    }
 }
 
 async fn state(State(editor): State<Editor>) -> Json<EditorState> {
@@ -286,12 +292,7 @@ struct IconQuery {
 
 async fn app_icon(State(editor): State<Editor>, Query(query): Query<IconQuery>) -> Response {
     let size = query.size.unwrap_or(64).clamp(16, 256);
-    let png = blocking(move || {
-        let path = std::path::Path::new(&query.path);
-        let image = if path.is_absolute() && path.exists() { editor.core.os.app_icon(path, size) } else { None };
-        image.map(|image| images::encode(&image))
-    })
-    .await;
+    let png = blocking(move || editor.core.os.app_icon(&query.path, size).map(|image| images::encode(&image))).await;
     match png {
         Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png)
             .into_response(),

@@ -68,7 +68,7 @@ function readKey(text: string): Key | null {
 }
 
 export function App() {
-  const { config, previews, error, setError, change, undo, redo } = useDocument();
+  const { config, previews, platform, error, setError, change, undo, redo } = useDocument();
   const [screen, setScreen] = useState<Screen | null>(
     launch.screen === "pair" || launch.screen === "devices" ? { kind: "devices", pairNow: launch.screen === "pair" } : null,
   );
@@ -336,6 +336,7 @@ export function App() {
           pages={pages}
           grid={config.grid}
           previews={previews}
+          platform={platform}
           selected={button ? button.id : null}
           canPaste={canPaste}
           onSelect={select}
@@ -381,7 +382,8 @@ export function App() {
           <KeyInspector
             key={button.id}
             button={button}
-            image={previews[button.id]}
+            preview={previews[button.id]}
+            platform={platform}
             fresh={fresh?.id === button.id}
             pending={fresh?.id === button.id ? fresh.pending : undefined}
             run={run?.id === button.id ? run : undefined}

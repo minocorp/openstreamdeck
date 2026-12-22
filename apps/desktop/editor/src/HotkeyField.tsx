@@ -1,17 +1,18 @@
 import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
+import type { Platform } from "./generated/Platform";
 import { fromEvent, normalize, symbols } from "./hotkey";
 import { t } from "./i18n";
 import { fieldClass, Input } from "./ui/input";
 
-// Shows the shortcut as ⌘B; click it and press keys to record. Typing is there for keys macOS keeps for itself.
-export function HotkeyField({ value, record, onCommit }: { value: string; record: boolean; onCommit: (keys: string) => void }) {
+// Shows the shortcut in platform notation; click it and press keys to record. Typing is there for OS-reserved keys.
+export function HotkeyField({ value, platform, record, onCommit }: { value: string; platform: Platform; record: boolean; onCommit: (keys: string) => void }) {
   const [recording, setRecording] = useState(record);
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState(value);
   const recorder = useRef<HTMLButtonElement>(null);
-  const shown = normalize(value);
-  const valid = normalize(text);
+  const shown = normalize(value, platform);
+  const valid = normalize(text, platform);
   useEffect(() => {
     if (record) recorder.current?.focus();
   }, [record]);
@@ -24,18 +25,18 @@ export function HotkeyField({ value, record, onCommit }: { value: string; record
             autoFocus
             className="font-mono text-sm"
             value={text}
-            placeholder="cmd+shift+4"
+            placeholder={platform === "windows" ? "ctrl+shift+s" : "cmd+shift+4"}
             aria-label={t.actions.hotkey}
             aria-invalid={text !== "" && !valid}
             spellCheck={false}
             autoCapitalize="off"
             onChange={(event) => {
               setText(event.target.value);
-              const keys = normalize(event.target.value);
+              const keys = normalize(event.target.value, platform);
               if (keys) onCommit(keys);
             }}
           />
-          {text !== "" && !valid && <p className="text-sm text-destructive">{t.hotkeyFormat}</p>}
+          {text !== "" && !valid && <p className="text-sm text-destructive">{platform === "windows" ? t.hotkeyFormatWin : t.hotkeyFormat}</p>}
         </>
       ) : (
         <button
@@ -55,7 +56,7 @@ export function HotkeyField({ value, record, onCommit }: { value: string; record
               setRecording(false);
               return;
             }
-            const keys = fromEvent(event.nativeEvent);
+            const keys = fromEvent(event.nativeEvent, platform);
             if (!keys) return;
             setRecording(false);
             setText(keys);
@@ -65,7 +66,7 @@ export function HotkeyField({ value, record, onCommit }: { value: string; record
           {recording ? (
             <span className="text-faint">{t.recording}</span>
           ) : shown ? (
-            <span className="text-lg tracking-wider">{symbols(shown)}</span>
+            <span className={cn(platform === "windows" ? "text-sm font-medium" : "text-lg tracking-wider")}>{symbols(shown, platform)}</span>
           ) : (
             <span className="text-faint">{t.clickToRecord}</span>
           )}

@@ -1,12 +1,13 @@
 use std::{
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     ptr::NonNull,
 };
 
 use block2::RcBlock;
-use image::RgbaImage;
+use image::{RgbaImage, imageops};
 use objc2::{
     MainThreadMarker,
     rc::{Retained, autoreleasepool},
@@ -33,18 +34,47 @@ use objc2_foundation::{
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_system_configuration::SCDynamicStore;
 
-use super::{Failure, InstalledApp, Os, Pick, RunningApp};
+use super::{AppIcon, Failure, InstalledApp, Os, Pick, Platform, RunningApp};
 use crate::{
+    app::Paths,
     config::MediaKey,
     keys::{Hotkey, Key},
 };
 
 const ACCESSIBILITY_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const UNICODE_CHUNK: usize = 20;
+/// macOS draws an app icon's rounded square 824 points wide on its 1024-point canvas, inside a shadow.
+const ICON_BODY: f64 = 824.0 / 1024.0;
+/// Covering keys keep 98% of that square, so its edges and corners fall just outside the key's.
+const ICON_KEPT: f64 = 0.98;
+
+pub struct InstanceLock(#[allow(dead_code)] File);
+pub struct FrontAppGuard(#[allow(dead_code)] Retained<ProtocolObject<dyn NSObjectProtocol>>);
+pub struct TrayThemeGuard;
 
 pub struct Native;
 
 impl Native {
+    pub const TRAY_MENU_ON_LEFT_CLICK: bool = true;
+    pub const NEEDS_PERMISSION_POLL: bool = true;
+
+    pub fn single_instance(paths: &Paths) -> io::Result<Option<InstanceLock>> {
+        fs::create_dir_all(&paths.root)?;
+        let lock = File::create(paths.root.join("running.lock"))?;
+        if lock.try_lock().is_err() {
+            return Ok(None);
+        }
+        Ok(Some(InstanceLock(lock)))
+    }
+
+    pub fn tray_icon_color() -> &'static str {
+        "#000"
+    }
+
+    pub fn watch_tray_theme(_on_change: impl Fn() + Send + 'static) -> TrayThemeGuard {
+        TrayThemeGuard
+    }
+
     pub fn request_post_events() {
         if !CGRequestPostEventAccess() {
             Self::open_url(ACCESSIBILITY_SETTINGS);
@@ -83,9 +113,7 @@ impl Native {
         autoreleasepool(|_| NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|app| bundle_id(&app)))
     }
 
-    pub fn observe_front_app(
-        on_change: impl Fn(Option<String>) + 'static,
-    ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    pub fn observe_front_app(on_change: impl Fn(Option<String>) + 'static) -> FrontAppGuard {
         let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
             let notification = unsafe { notification.as_ref() };
             let app = notification
@@ -94,14 +122,14 @@ impl Native {
                 .and_then(|object| object.downcast::<NSRunningApplication>().ok());
             on_change(app.and_then(|app| bundle_id(&app)));
         });
-        unsafe {
+        FrontAppGuard(unsafe {
             NSWorkspace::sharedWorkspace().notificationCenter().addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceDidActivateApplicationNotification),
                 None,
                 None,
                 &block,
             )
-        }
+        })
     }
 
     pub fn opens_at_login() -> bool {
@@ -115,7 +143,8 @@ impl Native {
         result.map_err(|error| error.localizedDescription().to_string())
     }
 
-    pub fn pick(mtm: MainThreadMarker, kind: Pick) -> Option<String> {
+    pub fn pick(kind: Pick) -> Option<String> {
+        let mtm = MainThreadMarker::new()?;
         let panel = NSOpenPanel::openPanel(mtm);
         panel.setCanChooseDirectories(true);
         panel.setCanChooseFiles(kind == Pick::Target);
@@ -133,6 +162,10 @@ impl Native {
 }
 
 impl Os for Native {
+    fn platform(&self) -> Platform {
+        Platform::Macos
+    }
+
     fn computer_name(&self) -> String {
         unsafe { SCDynamicStore::computer_name(None, std::ptr::null_mut()) }
             .map_or_else(|| "Mac".into(), |name| name.to_string())
@@ -235,10 +268,25 @@ impl Os for Native {
         process
     }
 
-    fn open(&self, target: &str) -> Option<Command> {
-        let mut process = Command::new("/usr/bin/open");
-        process.arg(target);
-        Some(process)
+    fn open(&self, target: &str) -> Result<(), Failure> {
+        let output = Command::new("/usr/bin/open")
+            .arg(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|error| Failure::Message(error.to_string()))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = stderr
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Exited with {}", output.status.code().unwrap_or(-1)));
+        Err(Failure::Message(message))
     }
 
     fn shortcut(&self, name: &str) -> Option<Command> {
@@ -286,7 +334,11 @@ impl Os for Native {
         })
     }
 
-    fn app_icon(&self, path: &Path, size: u32) -> Option<RgbaImage> {
+    fn app_icon(&self, target: &str, size: u32) -> Option<RgbaImage> {
+        let path = Path::new(target);
+        if !path.is_absolute() || !path.exists() {
+            return None;
+        }
         let path = path.canonicalize().ok()?;
         autoreleasepool(|_| {
             let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
@@ -302,6 +354,18 @@ impl Os for Native {
             );
             bitmap.into_image()
         })
+    }
+
+    fn key_app_icon(&self, target: &str, size: u32) -> Option<AppIcon> {
+        let full = self.app_icon(target, (f64::from(size) / (ICON_BODY * ICON_KEPT)).ceil() as u32)?;
+        let side = (f64::from(full.width().min(full.height())) * ICON_BODY * ICON_KEPT)
+            .round()
+            .clamp(1.0, f64::from(full.width().min(full.height()))) as u32;
+        let cropped =
+            imageops::crop_imm(&full, (full.width() - side) / 2, (full.height() - side) / 2, side, side).to_image();
+        let image =
+            if side == size { cropped } else { imageops::resize(&cropped, size, size, imageops::FilterType::Lanczos3) };
+        Some(AppIcon { image, covers: true })
     }
 
     fn running_apps(&self) -> Vec<RunningApp> {
@@ -518,10 +582,13 @@ mod tests {
 
     #[test]
     fn draws_app_icons() {
-        let image = Native.app_icon(Path::new("/System/Applications/Calculator.app"), 320).unwrap();
+        let image = Native.app_icon("/System/Applications/Calculator.app", 320).unwrap();
         assert_eq!(image.dimensions(), (320, 320));
         assert!(image.get_pixel(160, 160)[3] > 200);
-        assert!(Native.app_icon(Path::new("/nope.app"), 320).is_none());
+        assert!(Native.app_icon("/nope.app", 320).is_none());
+        let key_icon = Native.key_app_icon("/System/Applications/Calculator.app", 512).unwrap();
+        assert!(key_icon.covers);
+        assert_eq!(key_icon.image.dimensions(), (512, 512));
     }
 
     #[test]

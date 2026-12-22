@@ -57,7 +57,7 @@ struct WelcomeView: View {
         ContentUnavailableView {
             Label("No Computers", systemImage: "laptopcomputer")
         } description: {
-            Text("Install OpenStreamDeck on your Mac, then add it here.")
+            Text("Install OpenStreamDeck on your computer, then add it here.")
         } actions: {
             Button("Add Computer") { model.sheet = .add }
                 .buttonStyle(.borderedProminent)

@@ -23,12 +23,12 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn os() -> Arc<dyn Os> {
     Arc::new(openstreamdeck::os::Native)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn os() -> Arc<dyn Os> {
     Arc::new(openstreamdeck::os::Headless)
 }

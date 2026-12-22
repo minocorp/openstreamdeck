@@ -1,5 +1,6 @@
 import { appName, fileName } from "./apps";
 import type { Button } from "./generated/Button";
+import type { Platform } from "./generated/Platform";
 import { normalize, symbols } from "./hotkey";
 import { t } from "./i18n";
 import { countButtons } from "./model";
@@ -9,12 +10,12 @@ function clip(text: string, length: number): string {
   return line.length > length ? line.slice(0, length - 1) + "…" : line;
 }
 
-function detail(button: Button): string {
+function detail(button: Button, platform: Platform): string {
   const action = button.action;
   if (button.folder) return t.keysInside(countButtons(button));
   switch (action?.type) {
     case "hotkey":
-      return symbols(normalize(action.keys) ?? action.keys);
+      return symbols(normalize(action.keys, platform) ?? action.keys, platform);
     case "open":
       return action.target.includes("://") ? clip(action.target, 48) : appName(action.target) || fileName(action.target);
     case "text":
@@ -31,9 +32,9 @@ function detail(button: Button): string {
 }
 
 // One line saying what a key does, for its tooltip.
-export function summarize(button: Button): string | null {
+export function summarize(button: Button, platform: Platform = "macos"): string | null {
   const kind = button.folder ? "folder" : button.action?.type;
   if (!kind) return null;
-  const what = detail(button);
+  const what = detail(button, platform);
   return what ? t.actions[kind] + " · " + what : t.actions[kind];
 }

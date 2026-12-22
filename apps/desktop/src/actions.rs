@@ -1,4 +1,7 @@
-use std::process::{Command, Stdio};
+use std::{
+    process::{Command, Stdio},
+    sync::Arc,
+};
 
 use crate::{
     config::{Action, Button, expand_home, is_url},
@@ -7,10 +10,11 @@ use crate::{
     os::{Failure, Os},
 };
 
-pub async fn run(os: &dyn Os, lang: Lang, button: &Button) -> Result<(), String> {
+pub async fn run(os: Arc<dyn Os>, lang: Lang, button: &Button) -> Result<(), String> {
     let failure = |failure: Failure| match failure {
-        Failure::Permission => lang.needs_permission().to_owned(),
+        Failure::Permission => lang.needs_permission(os.platform()).to_owned(),
         Failure::Unsupported => lang.unsupported().to_owned(),
+        Failure::Message(message) => message,
     };
     match button.action.as_ref() {
         None => Err(lang.no_action().to_owned()),
@@ -23,7 +27,11 @@ pub async fn run(os: &dyn Os, lang: Lang, button: &Button) -> Result<(), String>
         Some(Action::Open { target }) => {
             let target =
                 if is_url(target) { target.clone() } else { expand_home(target).to_string_lossy().into_owned() };
-            execute(os.open(&target).ok_or_else(|| failure(Failure::Unsupported))?, lang).await
+            let os = os.clone();
+            tokio::task::spawn_blocking(move || os.open(&target))
+                .await
+                .map_err(|_| lang.could_not_start().to_owned())?
+                .map_err(failure)
         }
         Some(Action::MacosShortcut { name }) => {
             execute(os.shortcut(name).ok_or_else(|| failure(Failure::Unsupported))?, lang).await

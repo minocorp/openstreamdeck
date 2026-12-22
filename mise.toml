@@ -55,6 +55,12 @@ dir = "apps/desktop"
 depends = ["desktop:bundle"]
 run = "scripts/dmg.sh"
 
+[tasks."desktop:windows"]
+description = "Build target/OpenStreamDeck-<version>-x64-setup.exe on Windows with Inno Setup"
+dir = "apps/desktop"
+depends = ["desktop:editor"]
+run = "pwsh -File scripts/package.ps1 -Arch x64"
+
 [tasks."ios:generate"]
 description = "Generate the Swift protocol code and the Xcode project"
 dir = "apps/ios"

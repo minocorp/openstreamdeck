@@ -22,10 +22,6 @@ pub const GLYPH: u32 = 320;
 pub const EMOJI: u32 = 368;
 /// DeckColor.key on the phone, put behind the transparent parts of an image that covers a key.
 pub const KEY_COLOR: u32 = 0x1F1F1F;
-/// macOS draws an app icon's rounded square 824 points wide on its 1024-point canvas, inside a shadow.
-const ICON_BODY: f64 = 824.0 / 1024.0;
-/// Covering keys keep 98% of that square, so its edges and corners fall just outside the key's.
-const ICON_KEPT: f64 = 0.98;
 const JPEG_QUALITY: u8 = 85;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -35,9 +31,9 @@ pub enum Source {
         color: u32,
     },
     Emoji(String),
-    /// An app's icon, cut to its rounded square so it covers the key.
+    /// An app's icon. Whether it fills the key or sits centered depends on the OS icon shape.
     AppIcon {
-        path: PathBuf,
+        target: String,
         matte: u32,
     },
     /// A picture file. `cover` holds the color behind it when it covers the key.
@@ -57,8 +53,8 @@ impl Source {
             }),
             Icon::Emoji { value } => Some(Source::Emoji(value.clone())),
             Icon::AppIcon => match &button.action {
-                Some(Action::Open { target }) if !is_url(target) => {
-                    Some(Source::AppIcon { path: expand_home(target), matte })
+                Some(Action::Open { target }) if !target.is_empty() && !is_url(target) => {
+                    Some(Source::AppIcon { target: expand_home(target).to_string_lossy().into_owned(), matte })
                 }
                 _ => None,
             },
@@ -71,11 +67,6 @@ impl Source {
             }
         }
     }
-
-    /// Whether the image covers the whole key instead of sitting on it as an icon.
-    pub fn covers(&self) -> bool {
-        matches!(self, Source::AppIcon { .. } | Source::File { cover: Some(_), .. })
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +74,7 @@ pub struct Image {
     pub id: String,
     pub data: Bytes,
     pub media_type: &'static str,
+    pub covers: bool,
 }
 
 pub struct Renderer {
@@ -100,11 +92,11 @@ impl Renderer {
             return cached.clone();
         }
         let image = render(source, self.os.as_ref()).map(|pixels| {
-            let (data, media_type) = match pixels {
-                Pixels::Icon(icon) => (encode(&icon), "image/png"),
-                Pixels::Cover(cover) => (encode_jpeg(&cover), "image/jpeg"),
+            let (data, media_type, covers) = match pixels {
+                Pixels::Icon(icon) => (encode(&icon), "image/png", false),
+                Pixels::Cover(cover) => (encode_jpeg(&cover), "image/jpeg", true),
             };
-            Image { id: content_id(&data), data: Bytes::from(data), media_type }
+            Image { id: content_id(&data), data: Bytes::from(data), media_type, covers }
         });
         self.cache.lock().unwrap().insert(source.clone(), image.clone());
         image
@@ -147,10 +139,14 @@ fn render(source: &Source, os: &dyn Os) -> Option<Pixels> {
     match source {
         Source::Builtin { name, color } => builtin(name, *color).map(Pixels::Icon),
         Source::Emoji(text) => os.emoji(text, EMOJI).map(|emoji| Pixels::Icon(place(&emoji))),
-        Source::AppIcon { path, matte } => {
-            let icon = os.app_icon(path, (f64::from(SIZE) / (ICON_BODY * ICON_KEPT)).ceil() as u32)?;
-            let kept = f64::from(icon.width().min(icon.height())) * ICON_BODY * ICON_KEPT;
-            Some(Pixels::Cover(flatten(&center_square(&icon, kept.round() as u32), *matte)))
+        Source::AppIcon { target, matte } => {
+            let icon = os.key_app_icon(target, SIZE)?;
+            Some(if icon.covers {
+                let short = icon.image.width().min(icon.image.height());
+                Pixels::Cover(flatten(&center_square(&icon.image, short), *matte))
+            } else {
+                Pixels::Icon(place(&fit(&icon.image, EMOJI)))
+            })
         }
         Source::File { path, cover } => {
             let picture = image::open(path).ok()?.into_rgba8();
@@ -239,7 +235,7 @@ mod tests {
     use crate::{
         config::Color,
         keys::Hotkey,
-        os::{Failure, InstalledApp, RunningApp},
+        os::{AppIcon, Failure, InstalledApp, RunningApp},
     };
 
     struct Canvas;
@@ -263,8 +259,8 @@ mod tests {
         fn shell(&self, command: &str) -> Command {
             Command::new(command)
         }
-        fn open(&self, _: &str) -> Option<Command> {
-            None
+        fn open(&self, _: &str) -> Result<(), Failure> {
+            Err(Failure::Unsupported)
         }
         fn shortcut(&self, _: &str) -> Option<Command> {
             None
@@ -275,13 +271,14 @@ mod tests {
         fn emoji(&self, _: &str, size: u32) -> Option<RgbaImage> {
             Some(RgbaImage::from_pixel(size, size, image::Rgba([255, 0, 0, 255])))
         }
-        // A blue rounded square in the middle of a transparent canvas, the way macOS draws app icons.
-        fn app_icon(&self, _: &Path, size: u32) -> Option<RgbaImage> {
-            let margin = (f64::from(size) * (1.0 - ICON_BODY) / 2.0).round() as u32;
-            Some(RgbaImage::from_fn(size, size, |x, y| {
-                let inside = (margin..size - margin).contains(&x) && (margin..size - margin).contains(&y);
-                image::Rgba(if inside { [0, 0, 255, 255] } else { [0, 0, 0, 0] })
-            }))
+        fn app_icon(&self, _: &str, size: u32) -> Option<RgbaImage> {
+            Some(RgbaImage::from_pixel(size, size, image::Rgba([0, 0, 255, 255])))
+        }
+        fn key_app_icon(&self, target: &str, size: u32) -> Option<AppIcon> {
+            Some(AppIcon {
+                image: RgbaImage::from_pixel(size, size, image::Rgba([0, 0, 255, 255])),
+                covers: target.ends_with(".app"),
+            })
         }
         fn running_apps(&self) -> Vec<RunningApp> {
             Vec::new()
@@ -358,24 +355,31 @@ mod tests {
     }
 
     #[test]
-    fn app_icons_are_cut_to_their_rounded_square() {
+    fn app_icons_cover_or_center_according_to_the_os() {
         let mut open = button(Icon::AppIcon, None);
         assert_eq!(Source::of(&open, Path::new("/")), None);
         open.action = Some(Action::Open { target: "https://example.com".into() });
         assert_eq!(Source::of(&open, Path::new("/")), None);
         open.action = Some(Action::Open { target: "/Applications/Safari.app".into() });
         let source = Source::of(&open, Path::new("/")).unwrap();
-        assert_eq!(source, Source::AppIcon { path: "/Applications/Safari.app".into(), matte: KEY_COLOR });
-        assert!(source.covers());
+        assert_eq!(source, Source::AppIcon { target: "/Applications/Safari.app".into(), matte: KEY_COLOR });
 
         let image = Renderer::new(Arc::new(Canvas)).image(&source).unwrap();
+        assert!(image.covers);
         assert_eq!(image.media_type, "image/jpeg");
         let icon = decode(&image);
         assert_eq!(icon.dimensions(), (SIZE, SIZE));
-        // The square reaches every edge and corner, so no canvas or shadow is left around it.
         for (x, y) in [(0, 0), (SIZE - 1, 0), (SIZE / 2, SIZE - 1), (SIZE / 2, SIZE / 2)] {
             assert!(near(icon.get_pixel(x, y), [0, 0, 255]), "pixel {x},{y} is {:?}", icon.get_pixel(x, y));
         }
+
+        open.action = Some(Action::Open { target: r"C:\Apps\Code.exe".into() });
+        let windows_icon = Renderer::new(Arc::new(Canvas)).image(&Source::of(&open, Path::new("/")).unwrap()).unwrap();
+        assert!(!windows_icon.covers);
+        assert_eq!(windows_icon.media_type, "image/png");
+        let pixels = decode(&windows_icon);
+        assert_eq!(pixels.get_pixel(10, 10)[3], 0);
+        assert_eq!(pixels.get_pixel(SIZE / 2, SIZE / 2)[2], 255);
     }
 
     #[test]
@@ -386,8 +390,8 @@ mod tests {
         let picture = button(Icon::Image { path: "wide.png".into(), fill: false }, None);
         let source = Source::of(&picture, directory.path()).unwrap();
         assert_eq!(source, Source::File { path: directory.path().join("wide.png"), cover: None });
-        assert!(!source.covers());
         let image = renderer.image(&source).unwrap();
+        assert!(!image.covers);
         assert_eq!(image.media_type, "image/png");
         let pixels = decode(&image);
         assert_eq!(pixels.get_pixel(SIZE / 2, SIZE / 2)[1], 200);
@@ -413,8 +417,8 @@ mod tests {
 
         let source =
             Source::of(&button(Icon::Image { path: "wide.png".into(), fill: true }, None), directory.path()).unwrap();
-        assert!(source.covers());
         let image = renderer.image(&source).unwrap();
+        assert!(image.covers);
         assert_eq!(image.media_type, "image/jpeg");
         let cover = decode(&image);
         assert_eq!(cover.dimensions(), (SIZE, SIZE));

@@ -1,11 +1,9 @@
 use std::{
-    fs::File,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::Context;
-use objc2::MainThreadMarker;
 use openstreamdeck::{
     app::{Core, Paths},
     editor::Picker,
@@ -14,32 +12,35 @@ use openstreamdeck::{
     server::{self, Services},
 };
 use resvg::{tiny_skia, usvg};
+#[cfg(target_os = "macos")]
+use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tao::{
     event::{Event, StartCause},
     event_loop::{ControlFlow, EventLoopBuilder},
-    platform::macos::{ActivationPolicy, EventLoopExtMacOS},
 };
 use tokio::sync::oneshot;
+#[cfg(target_os = "macos")]
+use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
 use tray_icon::{
-    Icon, TrayIcon, TrayIconBuilder,
-    menu::{
-        CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem,
-        accelerator::{Accelerator, Code, Modifiers},
-    },
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
 use crate::updater::Updater;
 
 const PERMISSION_CHECK: Duration = Duration::from_secs(2);
-const ICON_PIXELS: u32 = 25;
-const ICON_SCALE: f64 = 2.0;
-const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" fill="#000"><rect x="0" y="0" width="7" height="7" rx="1.8"/><rect x="9" y="0" width="7" height="7" rx="1.8"/><rect x="18" y="0" width="7" height="7" rx="1.8"/><rect x="0" y="9" width="7" height="7" rx="1.8"/><rect x="9" y="9" width="7" height="7" rx="1.8"/><rect x="18" y="9" width="7" height="7" rx="1.8"/><rect x="0" y="18" width="7" height="7" rx="1.8"/><rect x="9" y="18" width="7" height="7" rx="1.8"/><rect x="18" y="18" width="7" height="7" rx="1.8"/></svg>"##;
+const ICON_PIXELS: u32 = if cfg!(target_os = "windows") { 32 } else { 25 };
+const ICON_SCALE: f64 = if cfg!(target_os = "windows") { 1.0 } else { 2.0 };
+const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" fill="{color}"><rect x="0" y="0" width="7" height="7" rx="1.8"/><rect x="9" y="0" width="7" height="7" rx="1.8"/><rect x="18" y="0" width="7" height="7" rx="1.8"/><rect x="0" y="9" width="7" height="7" rx="1.8"/><rect x="9" y="9" width="7" height="7" rx="1.8"/><rect x="18" y="9" width="7" height="7" rx="1.8"/><rect x="0" y="18" width="7" height="7" rx="1.8"/><rect x="9" y="18" width="7" height="7" rx="1.8"/><rect x="18" y="18" width="7" height="7" rx="1.8"/></svg>"##;
 
 enum UserEvent {
     Menu(MenuEvent),
+    Tray(TrayIconEvent),
+    Theme,
     Pick(Pick, oneshot::Sender<Option<String>>),
     Sessions,
     Update(Option<String>),
+    Quit,
 }
 
 struct Items {
@@ -60,6 +61,11 @@ impl Items {
     const PERMISSION_POSITION: usize = 5;
 
     fn new(lang: Lang, updates: bool) -> anyhow::Result<Items> {
+        #[cfg(target_os = "macos")]
+        let quit_accelerator = Some(Accelerator::new(Modifiers::META, Code::KeyQ));
+        #[cfg(not(target_os = "macos"))]
+        let quit_accelerator = None;
+
         let items = Items {
             menu: Menu::new(),
             status: MenuItem::new("", false, None),
@@ -69,7 +75,7 @@ impl Items {
             permission_separator: PredefinedMenuItem::separator(),
             login: CheckMenuItem::new(lang.open_at_login(), true, Native::opens_at_login(), None),
             update: updates.then(|| MenuItem::new(lang.check_for_updates(), true, None)),
-            quit: MenuItem::new(lang.quit(), true, Some(Accelerator::new(Modifiers::META, Code::KeyQ))),
+            quit: MenuItem::new(lang.quit(), true, quit_accelerator),
             permission_shown: false,
             icon: None,
         };
@@ -103,17 +109,17 @@ impl Items {
 pub fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let lang = Lang::system();
-    let paths = Paths::system().context("no Application Support folder")?;
-    std::fs::create_dir_all(&paths.root)?;
-    let lock = File::create(paths.root.join("running.lock"))?;
-    if lock.try_lock().is_err() {
+    let paths = Paths::system().context("no application data folder")?;
+    let Some(lock) = Native::single_instance(&paths)? else {
         tracing::info!("OpenStreamDeck is already running");
         return Ok(());
-    }
+    };
     let core = Core::open(paths, lang, Arc::new(Native))?;
     let runtime = tokio::runtime::Runtime::new()?;
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "macos")]
     event_loop.set_activation_policy(ActivationPolicy::Accessory);
     let proxy = event_loop.create_proxy();
     MenuEvent::set_event_handler(Some({
@@ -122,6 +128,14 @@ pub fn run() -> anyhow::Result<()> {
             let _ = proxy.send_event(UserEvent::Menu(event));
         })
     }));
+    if !Native::TRAY_MENU_ON_LEFT_CLICK {
+        TrayIconEvent::set_event_handler(Some({
+            let proxy = proxy.clone();
+            move |event| {
+                let _ = proxy.send_event(UserEvent::Tray(event));
+            }
+        }));
+    }
     let picker: Picker = {
         let proxy = proxy.clone();
         Arc::new(move |kind| {
@@ -131,16 +145,25 @@ pub fn run() -> anyhow::Result<()> {
         })
     };
 
-    let updater = MainThreadMarker::new().and_then(|mtm| {
-        let proxy = proxy.clone();
-        Updater::start(mtm, move |version| {
-            let _ = proxy.send_event(UserEvent::Update(version));
-        })
-    });
+    let updater = Updater::start(
+        {
+            let proxy = proxy.clone();
+            move |version| {
+                let _ = proxy.send_event(UserEvent::Update(version));
+            }
+        },
+        {
+            let proxy = proxy.clone();
+            move || {
+                let _ = proxy.send_event(UserEvent::Quit);
+            }
+        },
+    );
 
     let services = runtime.block_on(server::start(core.clone(), Some(picker)))?;
     runtime.spawn({
         let mut sessions = core.sessions();
+        let proxy = proxy.clone();
         async move {
             while sessions.changed().await.is_ok() {
                 if proxy.send_event(UserEvent::Sessions).is_err() {
@@ -154,27 +177,39 @@ pub fn run() -> anyhow::Result<()> {
         let core = core.clone();
         move |app| core.set_front_app(app)
     });
+    let theme_observer = Native::watch_tray_theme({
+        let proxy = proxy.clone();
+        move || {
+            let _ = proxy.send_event(UserEvent::Theme);
+        }
+    });
 
     let mut items = Items::new(lang, updater.is_some())?;
     // A key input permission granted while the app runs takes effect only after a relaunch, so the app restarts
     // itself once when it notices one.
-    let mut restart_when_trusted = !Native::trusted();
+    let mut restart_when_trusted = Native::NEEDS_PERMISSION_POLL && !Native::trusted();
     event_loop.run(move |event, _, control_flow| {
-        let _keep = (&runtime, &front_app_observer, &lock);
-        *control_flow = ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK);
+        let _keep = (&runtime, &front_app_observer, &theme_observer, &lock);
+        *control_flow = if Native::NEEDS_PERMISSION_POLL {
+            ControlFlow::WaitUntil(Instant::now() + PERMISSION_CHECK)
+        } else {
+            ControlFlow::Wait
+        };
         match event {
             Event::NewEvents(StartCause::Init) => {
                 items.status.set_text(status(&core, &services));
                 items.show_permission(!core.os.can_post_events());
-                items.icon = TrayIconBuilder::new()
+                let builder = TrayIconBuilder::new()
                     .with_menu(Box::new(items.menu.clone()))
-                    .with_icon_templated(icon())
-                    .with_tooltip("OpenStreamDeck")
-                    .build()
-                    .inspect_err(|error| tracing::error!("menu bar icon failed: {error}"))
-                    .ok();
+                    .with_menu_on_left_click(Native::TRAY_MENU_ON_LEFT_CLICK)
+                    .with_tooltip("OpenStreamDeck");
+                #[cfg(target_os = "macos")]
+                let builder = builder.with_icon_templated(icon(Native::tray_icon_color()));
+                #[cfg(not(target_os = "macos"))]
+                let builder = builder.with_icon(icon(Native::tray_icon_color()));
+                items.icon = builder.build().inspect_err(|error| tracing::error!("tray icon failed: {error}")).ok();
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) if Native::NEEDS_PERMISSION_POLL => {
                 let allowed = core.os.can_post_events();
                 if !allowed && restart_when_trusted && Native::trusted() {
                     restart_when_trusted = false;
@@ -190,6 +225,11 @@ pub fn run() -> anyhow::Result<()> {
                 items.show_permission(!allowed);
             }
             Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
+            Event::UserEvent(UserEvent::Theme) => {
+                if let Some(tray) = &items.icon {
+                    let _ = tray.set_icon(Some(icon(Native::tray_icon_color())));
+                }
+            }
             Event::UserEvent(UserEvent::Update(version)) => {
                 if let Some(update) = &items.update {
                     update.set_text(match version {
@@ -199,7 +239,17 @@ pub fn run() -> anyhow::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Pick(kind, reply)) => {
-                let _ = reply.send(MainThreadMarker::new().and_then(|mtm| Native::pick(mtm, kind)));
+                let _ = reply.send(Native::pick(kind));
+            }
+            Event::UserEvent(UserEvent::Tray(TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            })) => {
+                Native::open_url(&services.editor.url(None));
+            }
+            Event::UserEvent(UserEvent::Quit) => {
+                quit(&services, &mut items, control_flow);
             }
             Event::UserEvent(UserEvent::Menu(event)) => {
                 let id = event.id();
@@ -241,11 +291,13 @@ fn status(core: &Core, services: &Services) -> String {
     }
 }
 
-fn icon() -> Icon {
-    let tree = usvg::Tree::from_str(ICON_SVG, &usvg::Options::default(), &usvg::Resolvers::default())
-        .expect("menu bar icon SVG is valid");
+fn icon(color: &str) -> Icon {
+    let svg = ICON_SVG.replace("{color}", color);
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default())
+        .expect("tray icon SVG is valid");
     let mut pixmap = tiny_skia::Pixmap::new(ICON_PIXELS, ICON_PIXELS).expect("icon size is not zero");
-    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+    let scale = ICON_PIXELS as f32 / 25.0;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     let rgba = pixmap.pixels().iter().flat_map(|pixel| {
         let color = pixel.demultiply();
         [color.red(), color.green(), color.blue(), color.alpha()]

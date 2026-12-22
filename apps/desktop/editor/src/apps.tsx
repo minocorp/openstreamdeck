@@ -22,12 +22,28 @@ export function useInstalledApps(): InstalledApp[] {
   return apps;
 }
 
+export function isAppPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower.endsWith(".app") || lower.endsWith(".exe") || lower.endsWith(".lnk") || lower.startsWith("shell:appsfolder\\");
+}
+
 export function appName(path: string): string {
-  return path.endsWith(".app") ? (path.split("/").at(-1)?.slice(0, -4) ?? "") : "";
+  const name = fileName(path);
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".app") || lower.endsWith(".exe") || lower.endsWith(".lnk")) {
+    return name.slice(0, -4);
+  }
+  return "";
 }
 
 export function fileName(path: string): string {
-  return path.replace(/\/+$/, "").split("/").at(-1) ?? path;
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? path;
+}
+
+export function displayName(path: string, installed?: InstalledApp[]): string {
+  const match = installed?.find((app) => app.path === path);
+  if (match) return match.name;
+  return appName(path) || fileName(path);
 }
 
 // The Finder icon of an app or file, fetched once it scrolls into view.

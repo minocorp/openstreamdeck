@@ -6,13 +6,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan the code on your Mac to connect."
+            "value": "Scan the code on your computer to connect."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "맥 화면의 코드를 찍어 연결해요."
+            "value": "컴퓨터 화면의 코드를 찍어 연결해요."
           }
         }
       }

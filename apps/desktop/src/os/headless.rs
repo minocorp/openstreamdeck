@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::process::Command;
 
 use image::RgbaImage;
 
@@ -38,8 +38,8 @@ impl Os for Headless {
         shell
     }
 
-    fn open(&self, _: &str) -> Option<Command> {
-        None
+    fn open(&self, _: &str) -> Result<(), Failure> {
+        Err(Failure::Unsupported)
     }
 
     fn shortcut(&self, _: &str) -> Option<Command> {
@@ -54,7 +54,7 @@ impl Os for Headless {
         None
     }
 
-    fn app_icon(&self, _: &Path, _: u32) -> Option<RgbaImage> {
+    fn app_icon(&self, _: &str, _: u32) -> Option<RgbaImage> {
         None
     }
 

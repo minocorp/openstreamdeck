@@ -17,10 +17,13 @@ import { describe } from "./api";
 import type { Button } from "./generated/Button";
 import type { Grid } from "./generated/Grid";
 import type { Page } from "./generated/Page";
+import type { Platform } from "./generated/Platform";
+import type { Preview } from "./generated/Preview";
 import { GridMenu } from "./GridMenu";
 import { t } from "./i18n";
 import { keyCorner, KeyFace } from "./KeyFace";
 import { buttonAt, cellCount, type Cell, type Target } from "./model";
+import { shortcutBadge } from "./platform";
 import { summarize } from "./summary";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -31,7 +34,8 @@ type Props = {
   inFolder: boolean;
   pages: Page[];
   grid: Grid;
-  previews: Record<string, string>;
+  previews: Record<string, Preview>;
+  platform: Platform;
   selected: string | null;
   canPaste: boolean;
   onSelect: (id: string | null) => void;
@@ -60,7 +64,7 @@ function deckWidth(grid: Grid): string {
 }
 
 export function Deck(props: Props) {
-  const { pages, grid, previews } = props;
+  const { pages, grid, previews, platform } = props;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const [dragging, setDragging] = useState<Button | null>(null);
   const [menuKey, setMenuKey] = useState<Button | null>(null);
@@ -131,14 +135,15 @@ export function Deck(props: Props) {
                           key={button.id}
                           button={button}
                           cell={{ page: index, slot }}
-                          image={previews[button.id]}
+                          preview={previews[button.id]}
+                          platform={platform}
                           selected={button.id === props.selected}
                           dragging={dragging !== null}
                           onSelect={props.onSelect}
                           onOpen={props.onOpen}
                         />
                       ) : (
-                        <EmptySlot key={"empty-" + slot} cell={{ page: index, slot }} onCreate={props.onCreate} onError={props.onError} />
+                        <EmptySlot key={"empty-" + slot} cell={{ page: index, slot }} platform={platform} onCreate={props.onCreate} onError={props.onError} />
                       );
                     })}
                   </div>
@@ -147,7 +152,7 @@ export function Deck(props: Props) {
               <DragOverlay dropAnimation={null}>
                 {dragging && (
                   <div className={cn("relative size-full scale-105 shadow-[0_14px_30px_rgb(0_0_0/0.45)]", keyCorner)}>
-                    <KeyFace button={dragging} image={previews[dragging.id]} />
+                    <KeyFace button={dragging} preview={previews[dragging.id]} />
                   </div>
                 )}
               </DragOverlay>
@@ -167,40 +172,40 @@ export function Deck(props: Props) {
                 {menuKey.folder ? (
                   <ContextMenuItem onClick={() => props.onOpen(menuKey.id)}>
                     {t.openFolder}
-                    <ContextMenuShortcut>↩</ContextMenuShortcut>
+                    <ContextMenuShortcut>{shortcutBadge(platform, "open")}</ContextMenuShortcut>
                   </ContextMenuItem>
                 ) : (
                   menuKey.action && (
                     <ContextMenuItem onClick={() => props.onRun(menuKey.id)}>
                       {t.run}
-                      <ContextMenuShortcut>⌘R</ContextMenuShortcut>
+                      <ContextMenuShortcut>{shortcutBadge(platform, "run")}</ContextMenuShortcut>
                     </ContextMenuItem>
                   )
                 )}
                 <ContextMenuSeparator />
                 <ContextMenuItem onClick={() => props.onCopy(menuKey.id, true)}>
                   {t.cut}
-                  <ContextMenuShortcut>⌘X</ContextMenuShortcut>
+                  <ContextMenuShortcut>{shortcutBadge(platform, "cut")}</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => props.onCopy(menuKey.id, false)}>
                   {t.copy}
-                  <ContextMenuShortcut>⌘C</ContextMenuShortcut>
+                  <ContextMenuShortcut>{shortcutBadge(platform, "copy")}</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => props.onDuplicate(menuKey.id)}>
                   {t.duplicate}
-                  <ContextMenuShortcut>⌘D</ContextMenuShortcut>
+                  <ContextMenuShortcut>{shortcutBadge(platform, "duplicate")}</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuSeparator />
                 <ContextMenuItem onClick={() => props.onRemove(menuKey.id)}>
                   {t.deleteKey}
-                  <ContextMenuShortcut>⌫</ContextMenuShortcut>
+                  <ContextMenuShortcut>{shortcutBadge(platform, "delete")}</ContextMenuShortcut>
                 </ContextMenuItem>
               </>
             ) : (
               <>
                 <ContextMenuItem disabled={!props.canPaste} onClick={props.onPaste}>
                   {t.paste}
-                  <ContextMenuShortcut>⌘V</ContextMenuShortcut>
+                  <ContextMenuShortcut>{shortcutBadge(platform, "paste")}</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem onClick={props.onAddPage}>{t.addPage}</ContextMenuItem>
               </>
@@ -237,7 +242,8 @@ function Trail({ trail, onTrail }: { trail: string[]; onTrail: (depth: number) =
 function KeySlot(props: {
   button: Button;
   cell: Cell;
-  image: string | undefined;
+  preview: Preview | undefined;
+  platform: Platform;
   selected: boolean;
   dragging: boolean;
   onSelect: (id: string) => void;
@@ -248,7 +254,7 @@ function KeySlot(props: {
   const drag = useDraggable({ id: button.id });
   const drop = useDroppable({ id: "cell-" + cell.page + "-" + cell.slot, data: into });
   const over = drop.isOver && !drag.isDragging;
-  const summary = summarize(button);
+  const summary = summarize(button, props.platform);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -273,14 +279,14 @@ function KeySlot(props: {
         onClick={() => props.onSelect(button.id)}
         onDoubleClick={() => button.folder && props.onOpen(button.id)}
       >
-        <KeyFace button={button} image={props.image} />
+        <KeyFace button={button} preview={props.preview} />
       </TooltipTrigger>
       {summary && !props.dragging && <TooltipContent>{summary}</TooltipContent>}
     </Tooltip>
   );
 }
 
-function EmptySlot(props: { cell: Cell; onCreate: (cell: Cell, key: NewKey) => void; onError: (message: string) => void }) {
+function EmptySlot(props: { cell: Cell; platform: Platform; onCreate: (cell: Cell, key: NewKey) => void; onError: (message: string) => void }) {
   const { cell } = props;
   const drop = useDroppable({ id: "cell-" + cell.page + "-" + cell.slot, data: { kind: "slot", ...cell } satisfies Target });
   const [open, setOpen] = useState(false);
@@ -309,7 +315,7 @@ function EmptySlot(props: { cell: Cell; onCreate: (cell: Cell, key: NewKey) => v
         <PlusIcon className="size-[22cqw]" />
       </PopoverTrigger>
       <PopoverContent side="right" align="start" className="w-72">
-        <ActionPicker onChoose={(choice) => void choose(choice)} />
+        <ActionPicker platform={props.platform} onChoose={(choice) => void choose(choice)} />
       </PopoverContent>
     </Popover>
   );
