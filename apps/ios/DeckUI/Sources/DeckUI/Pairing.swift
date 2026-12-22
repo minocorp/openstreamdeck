@@ -1,7 +1,7 @@
 import SwiftUI
 
 public struct ComputerRow: View {
-    public enum Status: Sendable {
+    public enum Status: Equatable, Sendable {
         case connected
         case connecting
         case notConnected
@@ -11,6 +11,14 @@ public struct ComputerRow: View {
             case .connected: String(localized: "Connected", bundle: .module)
             case .connecting: String(localized: "Connecting", bundle: .module)
             case .notConnected: String(localized: "Not Connected", bundle: .module)
+            }
+        }
+
+        public var indicatorColor: Color {
+            switch self {
+            case .connected: DeckColor.success
+            case .connecting: DeckColor.warning
+            case .notConnected: .secondary.opacity(0.45)
             }
         }
     }
@@ -26,9 +34,15 @@ public struct ComputerRow: View {
     public var body: some View {
         HStack(spacing: DeckSpacing.sm) {
             Text(name)
+                .lineLimit(1)
             Spacer(minLength: DeckSpacing.sm)
             if status == .connecting {
                 ProgressView()
+                    .controlSize(.small)
+            } else {
+                Circle()
+                    .fill(status.indicatorColor)
+                    .frame(width: 8, height: 8)
             }
             Text(status.text)
                 .foregroundStyle(.secondary)
@@ -47,8 +61,8 @@ public struct ScannerFrame: Shape {
     }
 
     public func path(in rect: CGRect) -> Path {
-        let l = cornerLength
-        let r = cornerRadius
+        let l = min(cornerLength, min(rect.width, rect.height) / 2)
+        let r = min(cornerRadius, l)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY + l))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
