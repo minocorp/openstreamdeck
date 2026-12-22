@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ReactNode } from "react";
-import { PALETTE } from "../palette";
+import { PALETTE } from "@/lib/palette";
 
 const SURFACES = ["shell", "canvas", "background", "dock", "field", "secondary", "accent", "popover", "code", "border", "input"];
 const INKS = ["faint", "muted-foreground", "foreground", "primary", "focus", "destructive", "ok", "warn"];
@@ -48,7 +48,7 @@ export const Type: Story = {
     <div className="grid gap-3">
       <p className="text-xl font-semibold">키 이름 · 16 semibold</p>
       <p className="text-lg font-semibold">프로필 제목 · 15 semibold</p>
-      <p className="text-base">본문 · 13 — 버튼을 누르면 Mac에서 동작을 실행해요.</p>
+      <p className="text-base">본문 · 13 — 키를 누르면 Mac에서 동작을 실행해요.</p>
       <p className="text-sm font-semibold text-muted-foreground">섹션 · 12 semibold</p>
       <p className="text-xs text-muted-foreground">보조 · 11</p>
       <p className="font-mono text-sm">open -a Safari · mono 12</p>

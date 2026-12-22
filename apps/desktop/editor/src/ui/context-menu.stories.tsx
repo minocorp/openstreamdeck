@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { keyCorner } from "@/features/deck/KeyFace";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./context-menu";
 
 const meta = {
@@ -6,7 +7,7 @@ const meta = {
   component: ContextMenu,
   render: (args) => (
     <ContextMenu {...args}>
-      <ContextMenuTrigger className="grid size-20 place-items-center rounded-[12%] bg-key text-sm font-semibold text-white select-none">
+      <ContextMenuTrigger className={`grid size-20 place-items-center bg-key text-sm font-semibold text-white select-none ${keyCorner}`}>
         우클릭
       </ContextMenuTrigger>
       <ContextMenuContent>

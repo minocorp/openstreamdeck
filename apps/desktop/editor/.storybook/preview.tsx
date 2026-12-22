@@ -1,5 +1,17 @@
 import type { Preview } from "@storybook/react-vite";
+import { useEffect } from "react";
 import "../src/ui/theme.css";
+
+function ThemeDecorator({ scheme, children }: { scheme: unknown; children: React.ReactNode }) {
+  useEffect(() => {
+    if (scheme === "light" || scheme === "dark") {
+      document.documentElement.dataset.theme = scheme;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+  }, [scheme]);
+  return <>{children}</>;
+}
 
 const preview: Preview = {
   globalTypes: {
@@ -18,14 +30,11 @@ const preview: Preview = {
   },
   initialGlobals: { scheme: "system" },
   decorators: [
-    (Story, { globals }) => {
-      if (globals.scheme === "light" || globals.scheme === "dark") {
-        document.documentElement.dataset.theme = globals.scheme;
-      } else {
-        delete document.documentElement.dataset.theme;
-      }
-      return <Story />;
-    },
+    (Story, { globals }) => (
+      <ThemeDecorator scheme={globals.scheme}>
+        <Story />
+      </ThemeDecorator>
+    ),
   ],
   parameters: { layout: "centered" },
 };
