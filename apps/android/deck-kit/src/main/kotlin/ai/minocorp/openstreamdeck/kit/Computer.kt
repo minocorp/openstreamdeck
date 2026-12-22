@@ -18,6 +18,30 @@ class Computer(
         fingerprint = link.fingerprint,
     )
 
+    val displayName: String
+        get() = name.trim().ifEmpty { id }
+
+    /**
+     * Candidate hostnames/IPs to race when connecting: mDNS `<id>.local` first (resolved natively
+     * on Android 12+ and desktop OSes), followed by deduplicated saved hosts.
+     */
+    internal val addresses: List<String>
+        get() {
+            val seen = LinkedHashSet<String>()
+            val result = ArrayList<String>(hosts.size + 1)
+            val mdnsHost = id.trim().takeIf { it.isNotEmpty() }?.let { "$it.local" }
+            if (mdnsHost != null && seen.add(mdnsHost)) {
+                result += mdnsHost
+            }
+            for (raw in hosts) {
+                val trimmed = raw.trim()
+                if (trimmed.isNotEmpty() && seen.add(trimmed)) {
+                    result += trimmed
+                }
+            }
+            return result
+        }
+
     val fingerprintHex: String
         get() = PairingLink.encodeHex(fingerprint)
 

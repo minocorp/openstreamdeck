@@ -1,7 +1,9 @@
 package ai.minocorp.openstreamdeck.app
 
 import ai.minocorp.openstreamdeck.ui.DeckColor
+import ai.minocorp.openstreamdeck.ui.LocalDeckReduceMotion
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -17,7 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun RootScreen(model: AppModel) {
     val uiState by model.uiState.collectAsStateWithLifecycle()
     val session by model.session.collectAsStateWithLifecycle()
-    val snapshot by model.sessionSnapshot.collectAsStateWithLifecycle()
+    val renderState by model.deckRenderState.collectAsStateWithLifecycle()
+    val reduceMotion = LocalDeckReduceMotion.current
 
     if (!uiState.loaded) {
         Box(
@@ -28,6 +31,9 @@ fun RootScreen(model: AppModel) {
         return
     }
 
+    val snapshot = renderState?.snapshot
+    val images = renderState?.images.orEmpty()
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (uiState.current == null) {
             WelcomeScreen(onAddComputer = model::openAddComputer)
@@ -37,12 +43,16 @@ fun RootScreen(model: AppModel) {
                 uiState = uiState,
                 session = session,
                 snapshot = snapshot,
+                images = images,
             )
         }
 
         AnimatedContent(
             targetState = uiState.overlay,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = {
+                val duration = if (reduceMotion) 0 else 180
+                fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
+            },
             label = "rootOverlay",
         ) { overlay ->
             when (overlay) {

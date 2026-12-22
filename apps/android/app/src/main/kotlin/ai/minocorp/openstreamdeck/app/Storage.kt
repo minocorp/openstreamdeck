@@ -3,6 +3,7 @@ package ai.minocorp.openstreamdeck.app
 import ai.minocorp.openstreamdeck.kit.Computer
 import ai.minocorp.openstreamdeck.kit.DeckSession
 import android.content.Context
+import androidx.core.content.edit
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
@@ -26,6 +27,8 @@ data class PersistedAppState(
     val computers: List<Computer> = emptyList(),
     val currentId: String? = null,
     val keepAwake: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val customDeviceName: String = "",
     val lastGrid: DeckSession.Grid = DeckSession.Grid.Standard,
 )
 
@@ -52,6 +55,8 @@ private data class StoredAppState(
     val computers: List<StoredComputer> = emptyList(),
     val currentId: String? = null,
     val keepAwake: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val customDeviceName: String = "",
     val lastGridColumns: Int = DeckSession.Grid.Standard.columns,
     val lastGridRows: Int = DeckSession.Grid.Standard.rows,
 )
@@ -152,7 +157,7 @@ private class TinkTokenSerializer(
 
     private fun resetKeysetLocked() {
         cachedAead = null
-        context.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit(commit = true) { clear() }
     }
 
     companion object {
@@ -200,6 +205,8 @@ class DataStoreAppStore(context: Context) : AppStore {
             computers = computers,
             currentId = validCurrentId,
             keepAwake = stored.keepAwake,
+            hapticsEnabled = stored.hapticsEnabled,
+            customDeviceName = stored.customDeviceName,
             lastGrid = grid,
         )
     }
@@ -218,6 +225,8 @@ class DataStoreAppStore(context: Context) : AppStore {
                 },
                 currentId = state.currentId,
                 keepAwake = state.keepAwake,
+                hapticsEnabled = state.hapticsEnabled,
+                customDeviceName = state.customDeviceName,
                 lastGridColumns = state.lastGrid.columns,
                 lastGridRows = state.lastGrid.rows,
             )

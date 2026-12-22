@@ -2,31 +2,39 @@
 <resources>
     <string name="app_name">OpenStreamDeck</string>
     <string name="no_computers">No Computers</string>
-    <string name="no_computers_description">Install OpenStreamDeck on your Mac, then add it here.</string>
+    <string name="no_computers_description">Install OpenStreamDeck on your computer, then add it here.</string>
     <string name="add_computer">Add Computer</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
     <string name="done">Done</string>
+    <string name="save">Save</string>
+    <string name="clear">Clear</string>
     <string name="menu">Menu</string>
     <string name="settings">Settings</string>
     <string name="computers">Computers</string>
-    <string name="computer">Computer</string>
+    <string name="deck">Deck</string>
+    <string name="about">About</string>
     <string name="name">Name</string>
     <string name="status">Status</string>
     <string name="version">Version</string>
     <string name="open_source_licenses">Open Source Licenses</string>
     <string name="keep_screen_on">Keep Screen On</string>
-    <string name="keep_screen_on_description">The screen stays on while the deck is open.</string>
+    <string name="haptic_feedback">Haptic Feedback</string>
+    <string name="device_name">Device Name</string>
+    <string name="deck_settings_footer">The screen stays on while the deck is open. Your device name appears in OpenStreamDeck on your computer.</string>
     <string name="connect_to_this_computer">Connect to This Computer</string>
+    <string name="reconnect">Reconnect</string>
     <string name="remove_this_computer">Remove This Computer</string>
     <string name="remove_this_computer_footer">To connect again, scan a new code on this computer.</string>
     <string name="remove_computer_confirm_title">Remove this computer?</string>
     <string name="remove">Remove</string>
 
     <string name="profile_announced">%1$s Profile</string>
+    <string name="page_indicator">Page %1$d of %2$d</string>
     <string name="connecting_ellipsis">Connecting…</string>
     <string name="connecting_to_computer">Connecting to %1$s…</string>
     <string name="reconnecting_ellipsis">Reconnecting…</string>
+    <string name="no_network">No Network</string>
     <string name="connected">Connected</string>
 
     <string name="not_paired">Not Paired</string>
@@ -34,20 +42,22 @@
     <string name="pair_again">Pair Again</string>
     <string name="update_needed">Update Needed</string>
     <string name="update_needed_description">This version can\'t connect to %1$s. Update OpenStreamDeck on both devices.</string>
+    <string name="try_again">Try Again</string>
 
-    <string name="scan_code_headline">Scan the code on your Mac</string>
-    <string name="scan_code_detail">In OpenStreamDeck in the Mac menu bar, choose Connect Phone to show a code.</string>
+    <string name="scan_code_headline">Scan the code on your computer</string>
+    <string name="scan_code_detail">In OpenStreamDeck on your computer, choose Connect Phone to show a code.</string>
     <string name="foreign_code_headline">This isn\'t an OpenStreamDeck code</string>
     <string name="couldnt_connect">Couldn\'t Connect</string>
-    <string name="error_unreachable">Make sure this device and your Mac are on the same network.</string>
+    <string name="error_unreachable">Make sure this device and your computer are on the same network.</string>
     <string name="error_incompatible">Update OpenStreamDeck on both devices.</string>
-    <string name="error_code_expired">This code has expired or was already used. Show a new code on your Mac.</string>
+    <string name="error_code_expired">This code has expired or was already used. Show a new code on your computer.</string>
     <string name="scan_again">Scan Again</string>
+    <string name="paste_link">Paste Link</string>
 
     <string name="qr_camera">QR Camera</string>
     <string name="camera_access_needed">Camera Access Needed</string>
     <string name="camera_access_description">Allow camera access in Settings to scan the code.</string>
     <string name="open_settings">Open Settings</string>
     <string name="camera_unavailable">Camera Unavailable</string>
-    <string name="camera_unavailable_description">Open the code\'s link on this device instead.</string>
+    <string name="camera_unavailable_description">Open or paste the pairing link on this device instead.</string>
 </resources>

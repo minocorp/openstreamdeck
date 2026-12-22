@@ -1,5 +1,6 @@
 package ai.minocorp.openstreamdeck.app
 
+import ai.minocorp.openstreamdeck.kit.FileDeckCache
 import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -7,6 +8,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import java.io.File
 
 class OpenStreamDeckApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -21,6 +23,9 @@ class OpenStreamDeckApp : Application() {
             deviceNameProvider = AndroidDeviceNameProvider(this),
             hostResolver = NsdHostResolver(this),
             scope = appScope,
+            snapshotStore = FileDeckCache(File(cacheDir, "DeckSnapshots")),
+            networkMonitor = AndroidNetworkMonitor(this),
+            imageDecoder = ImageDecoder.Android,
         )
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

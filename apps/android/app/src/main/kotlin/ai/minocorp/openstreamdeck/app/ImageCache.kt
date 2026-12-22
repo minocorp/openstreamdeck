@@ -1,48 +1,74 @@
 package ai.minocorp.openstreamdeck.app
 
 import android.graphics.BitmapFactory
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import okio.ByteString
+
+/** Decodes raw PNG/JPEG button artwork bytes into a Compose [ImageBitmap]. */
+fun interface ImageDecoder {
+    fun decode(bytes: ByteString): ImageBitmap?
+
+    companion object {
+        val Android: ImageDecoder = ImageDecoder { bytes ->
+            val raw = bytes.toByteArray()
+            BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+        }
+
+        val None: ImageDecoder = ImageDecoder { null }
+    }
+}
 
 /**
- * Decodes raw PNG/JPEG button images off the main thread and caches each `ImageBitmap` by image ID
- * for the duration of a connection.
+ * Reuses already-decoded [ImageBitmap]s across snapshot emissions whenever an image ID maps to
+ * the exact same [ByteString], and drops entries no longer referenced by the current snapshot.
  */
-@Composable
-fun rememberDecodedImages(rawImages: Map<String, ByteArray>): Map<String, ImageBitmap> {
-    var decoded by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+internal class DecodedImageCache(
+    private val decoder: ImageDecoder,
+) {
+    private data class Entry(
+        val bytes: ByteString,
+        val bitmap: ImageBitmap,
+    )
 
-    LaunchedEffect(rawImages) {
+    private val entries = HashMap<String, Entry>()
+    private var lastRaw: Map<String, ByteString>? = null
+    private var lastResult: Map<String, ImageBitmap> = emptyMap()
+
+    /** Returns the cached map synchronously if [rawImages] is unchanged, avoiding a dispatcher hop. */
+    @Synchronized
+    fun fastMatch(rawImages: Map<String, ByteString>): Map<String, ImageBitmap>? {
+        if (rawImages.isEmpty() && lastResult.isEmpty() && entries.isEmpty()) return emptyMap()
+        if (rawImages === lastRaw || rawImages == lastRaw) return lastResult
+        return null
+    }
+
+    @Synchronized
+    fun sync(rawImages: Map<String, ByteString>): Map<String, ImageBitmap> {
         if (rawImages.isEmpty()) {
-            decoded = emptyMap()
-            return@LaunchedEffect
+            entries.clear()
+            lastRaw = emptyMap()
+            lastResult = emptyMap()
+            return emptyMap()
         }
-        val missing = rawImages.filterKeys { it !in decoded }
-        val pruned = decoded.filterKeys { it in rawImages }
-        if (missing.isEmpty()) {
-            if (pruned.size != decoded.size) decoded = pruned
-            return@LaunchedEffect
-        }
-        val newlyDecoded = withContext(Dispatchers.Default) {
-            buildMap {
-                for ((id, bytes) in missing) {
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bitmap != null) {
-                        put(id, bitmap.asImageBitmap())
-                    }
+        entries.keys.retainAll(rawImages.keys)
+        val result = LinkedHashMap<String, ImageBitmap>(rawImages.size)
+        for ((id, bytes) in rawImages) {
+            val existing = entries[id]
+            if (existing != null && existing.bytes == bytes) {
+                result[id] = existing.bitmap
+            } else {
+                val decoded = decoder.decode(bytes)
+                if (decoded != null) {
+                    entries[id] = Entry(bytes, decoded)
+                    result[id] = decoded
+                } else {
+                    entries.remove(id)
                 }
             }
         }
-        decoded = pruned + newlyDecoded
+        lastRaw = rawImages
+        lastResult = result
+        return result
     }
-
-    return decoded
 }

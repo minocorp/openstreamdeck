@@ -13,11 +13,19 @@ import deck.v1.ShowProfile
 import deck.v1.Welcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Response
@@ -36,136 +44,460 @@ import java.security.MessageDigest
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DeckSessionTest {
 
-    @Test
-    fun connectsHandlesProfileFolderPressesAndLiveEdits() = runBlocking {
-        val heldCert = HeldCertificate.Builder()
-            .commonName("openstreamdeck.local")
-            .addSubjectAlternativeName("openstreamdeck.local")
-            .build()
-        val fingerprint = MessageDigest.getInstance("SHA-256").digest(heldCert.certificate.encoded)
-        val server = MockWebServer()
-        server.useHttps(HandshakeCertificates.Builder().heldCertificate(heldCert).build().sslSocketFactory())
+    private class FakeTransport : DeckTransport {
+        val sent = mutableListOf<PhoneMessage>()
+        private val incoming = Channel<DesktopMessage>(Channel.UNLIMITED)
+        var closed: Boolean = false
+            private set
 
-        val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val listener = object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                val msg = PhoneMessage.ADAPTER.decode(bytes)
-                msg.hello?.let {
-                    webSocket.send(
-                        DesktopMessage.ADAPTER.encodeByteString(
-                            DesktopMessage(welcome = Welcome(desktop_name = "Test Mac", issued_token = "tok_123"))
-                        )
-                    )
-                    webSocket.send(
-                        DesktopMessage.ADAPTER.encodeByteString(
-                            DesktopMessage(
-                                show_profile = ShowProfile(
-                                    profile = sampleProfile(title = "Quick"),
-                                    images = mapOf("img_1" to byteArrayOf(1, 2, 3).toByteString()),
-                                    grid = GridSize(columns = 4, rows = 3),
-                                )
-                            )
-                        )
-                    )
-                }
-                msg.press?.let { press ->
-                    when (press.button_id) {
-                        "b_quick" -> webSocket.send(
-                            DesktopMessage.ADAPTER.encodeByteString(
-                                DesktopMessage(press_result = PressResult(press_id = press.press_id, ok = true))
-                            )
-                        )
-                        "b_fail" -> webSocket.send(
-                            DesktopMessage.ADAPTER.encodeByteString(
-                                DesktopMessage(
-                                    press_result = PressResult(
-                                        press_id = press.press_id,
-                                        ok = false,
-                                        error_message = "broken",
-                                    )
-                                )
-                            )
-                        )
-                        "b_slow" -> {
-                            Thread {
-                                Thread.sleep(450)
-                                webSocket.send(
-                                    DesktopMessage.ADAPTER.encodeByteString(
-                                        DesktopMessage(press_result = PressResult(press_id = press.press_id, ok = true))
-                                    )
-                                )
-                            }.start()
-                        }
-                    }
-                }
-            }
+        fun push(message: DesktopMessage) {
+            incoming.trySend(message)
         }
-        server.enqueue(
-            MockResponse.Builder()
-                .addHeader("Sec-WebSocket-Protocol", DeckConnection.SUBPROTOCOL)
-                .webSocketUpgrade(listener)
-                .build()
-        )
-        server.start()
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        var welcomedName: String? = null
-        var issuedToken: String? = null
-        try {
-            val computer = Computer(
-                id = "0123456789abcdef0123456789abcdef",
-                name = "",
-                hosts = listOf("127.0.0.1"),
-                port = server.port,
-                fingerprint = fingerprint,
-            )
-            val session = DeckSession(
-                computer = computer,
-                credential = DeckSession.Credential.PairingCode("ea832aad40dc11c54cd1a24003fd8632"),
-                deviceName = "Pixel Test",
-                scope = scope,
-                onWelcome = {
-                    welcomedName = it.desktop_name
-                    issuedToken = it.issued_token
-                },
-            )
-            session.start()
+        fun failIncoming(error: Throwable = ConnectionError.Closed()) {
+            incoming.close(error)
+        }
 
-            eventually { session.snapshot.value.state == DeckSession.State.Connected && session.snapshot.value.profile != null }
-            assertEquals("Test Mac", welcomedName)
-            assertEquals("tok_123", issuedToken)
-            assertEquals(DeckSession.Grid(4, 3), session.snapshot.value.grid)
-            assertNotNull(session.snapshot.value.images["img_1"])
+        override suspend fun send(message: PhoneMessage) {
+            if (closed) throw ConnectionError.Closed()
+            sent += message
+        }
 
-            session.press("b_fail")
-            eventually { session.snapshot.value.statuses["b_fail"] == DeckSession.PressStatus.Failed("broken") }
+        override suspend fun receive(): DesktopMessage = incoming.receive()
 
-            session.press("b_slow")
-            eventually { session.snapshot.value.statuses["b_slow"] == DeckSession.PressStatus.Running }
-            eventually { session.snapshot.value.statuses["b_slow"] == DeckSession.PressStatus.Succeeded }
-
-            session.press("b_quick")
-            delay(400)
-            assertNull(session.snapshot.value.statuses["b_quick"])
-
-            session.openFolder("b_tools")
-            assertEquals(listOf("p_main", "b_tools"), session.snapshot.value.levels.map { it.id })
-            session.closeFolder()
-            assertEquals(listOf("p_main"), session.snapshot.value.levels.map { it.id })
-
-            session.stop()
-        } finally {
-            scope.cancel()
-            serverScope.cancel()
-            server.close()
+        override fun close() {
+            closed = true
+            incoming.close()
         }
     }
 
+    private class MemorySnapshotStore : DeckSnapshotStore {
+        val entries = mutableMapOf<String, ShowProfile>()
+
+        override suspend fun load(computerId: String): ShowProfile? = entries[computerId]
+
+        override suspend fun save(snapshot: ShowProfile, computerId: String) {
+            entries[computerId] = snapshot
+        }
+
+        override suspend fun remove(computerId: String) {
+            entries.remove(computerId)
+        }
+
+        override suspend fun retain(only: Set<String>) {
+            entries.keys.retainAll(only)
+        }
+    }
+
+    private val testComputer = Computer(
+        id = "0123456789abcdef0123456789abcdef",
+        name = "Studio PC",
+        hosts = listOf("127.0.0.1"),
+        port = 33250,
+        fingerprint = ByteArray(32) { 1 },
+    )
+
     @Test
-    fun detectsIncompatibleSubprotocol() = runBlocking {
+    fun hydratesCachePreservesImagesAcrossReconnectAndPrunesUnusedOnSave() = runTest {
+        val store = MemorySnapshotStore()
+        val cachedSnapshot = ShowProfile(
+            profile = sampleProfile(title = "Cached"),
+            images = mapOf("img_1" to byteArrayOf(9, 8, 7).toByteString()),
+            grid = GridSize(columns = 6, rows = 4),
+        )
+        store.entries[testComputer.id] = cachedSnapshot
+
+        val transports = ArrayDeque<FakeTransport>()
+        val firstTransport = FakeTransport()
+        val secondTransport = FakeTransport()
+        transports += firstTransport
+        transports += secondTransport
+
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok_1"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            snapshotStore = store,
+            initialSnapshot = cachedSnapshot,
+            transportFactory = { transports.removeFirst() },
+        )
+
+        // Hydrated synchronously before start() so frame 0 already renders the cached deck.
+        assertEquals("Cached", session.snapshot.value.profile?.pages?.first()?.buttons?.first()?.title)
+        assertEquals(DeckSession.Grid(6, 4), session.snapshot.value.grid)
+        assertNotNull(session.snapshot.value.images["img_1"])
+
+        session.start()
+        runCurrent()
+
+        // First connect + Welcome must NOT wipe cached images before the first ShowProfile arrives.
+        firstTransport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+        assertNotNull(session.snapshot.value.images["img_1"])
+
+        // First ShowProfile swaps images atomically and saves only referenced images to cache.
+        firstTransport.push(
+            DesktopMessage(
+                show_profile = ShowProfile(
+                    profile = sampleProfile(title = "Live"),
+                    images = mapOf(
+                        "img_1" to byteArrayOf(1, 2, 3).toByteString(),
+                        "img_unused" to byteArrayOf(4, 5, 6).toByteString(),
+                    ),
+                    grid = GridSize(columns = 5, rows = 3),
+                )
+            )
+        )
+        runCurrent()
+        assertEquals("Live", session.snapshot.value.profile?.pages?.first()?.buttons?.first()?.title)
+        assertEquals(setOf("img_1"), store.entries[testComputer.id]?.images?.keys)
+
+        // Incremental update merges new image without dropping img_1.
+        firstTransport.push(
+            DesktopMessage(
+                show_profile = ShowProfile(
+                    profile = sampleProfile(title = "Live 2"),
+                    images = mapOf("img_2" to byteArrayOf(7, 7).toByteString()),
+                    grid = GridSize(columns = 5, rows = 3),
+                )
+            )
+        )
+        runCurrent()
+        assertTrue("img_1" in session.snapshot.value.images)
+        assertTrue("img_2" in session.snapshot.value.images)
+
+        // Connection drop transitions to Reconnecting and preserves cached visuals.
+        firstTransport.failIncoming()
+        runCurrent()
+        assertEquals(DeckSession.State.Reconnecting, session.snapshot.value.state)
+        assertNotNull(session.snapshot.value.profile)
+        assertTrue("img_1" in session.snapshot.value.images)
+
+        // After 1s backoff, reconnects on secondTransport; first ShowProfile swaps images cleanly.
+        advanceTimeBy(1_000)
+        runCurrent()
+        secondTransport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        secondTransport.push(
+            DesktopMessage(
+                show_profile = ShowProfile(
+                    profile = sampleProfile(title = "Fresh"),
+                    images = mapOf("img_1" to byteArrayOf(5).toByteString()),
+                    grid = GridSize(columns = 5, rows = 3),
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+        assertEquals(setOf("img_1"), session.snapshot.value.images.keys)
+
+        session.stop()
+    }
+
+    @Test
+    fun offlineTransitionsAndNetworkSwitchWakeBackoffImmediately() = runTest {
+        val networkFlow = MutableSharedFlow<NetworkAvailability>(replay = 1)
+        var attempts = 0
+        var nextTransport: FakeTransport? = null
+
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            networkMonitor = NetworkMonitor { networkFlow },
+            transportFactory = {
+                attempts += 1
+                nextTransport ?: throw ConnectionError.Unreachable()
+            },
+        )
+
+        networkFlow.emit(NetworkAvailability.Satisfied("wifi-1"))
+        session.start()
+        runCurrent()
+        assertEquals(1, attempts)
+
+        // Network drops -> Offline immediately.
+        networkFlow.emit(NetworkAvailability.Unsatisfied)
+        runCurrent()
+        assertEquals(DeckSession.State.Offline, session.snapshot.value.state)
+
+        // Network returns on a new interface -> immediately wakes backoff and connects.
+        val liveTransport = FakeTransport()
+        nextTransport = liveTransport
+        networkFlow.emit(NetworkAvailability.Satisfied("wifi-2"))
+        runCurrent()
+        assertEquals(2, attempts)
+
+        liveTransport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+
+        session.stop()
+    }
+
+    @Test
+    fun manualRetryWakesBackoffAndRestartsFromFailedState() = runTest {
+        var attempts = 0
+        var mode = "unreachable"
+        val transport = FakeTransport()
+
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            transportFactory = {
+                attempts += 1
+                when (mode) {
+                    "incompatible" -> throw DeckSession.Failure.Incompatible
+                    "live" -> transport
+                    else -> throw ConnectionError.Unreachable()
+                }
+            },
+        )
+
+        session.start()
+        runCurrent()
+        assertEquals(1, attempts)
+
+        // While sleeping in backoff, retry() wakes immediately without waiting 1s.
+        mode = "incompatible"
+        session.retry()
+        runCurrent()
+        assertEquals(2, attempts)
+        assertEquals(DeckSession.State.Failed(DeckSession.Failure.Incompatible), session.snapshot.value.state)
+
+        // retry() from Failed restarts and connects.
+        mode = "live"
+        session.retry()
+        runCurrent()
+        assertEquals(3, attempts)
+        transport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+
+        session.stop()
+    }
+
+    @Test
+    fun pressFeedbackFailureNoticeAndClearOnRePress() = runTest {
+        val timeSource = TestTimeSource()
+        val transport = FakeTransport()
+
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            timeSource = timeSource,
+            transportFactory = { transport },
+        )
+
+        session.start()
+        runCurrent()
+        transport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        transport.push(
+            DesktopMessage(
+                show_profile = ShowProfile(
+                    profile = sampleProfile(title = "Quick"),
+                    grid = GridSize(columns = 5, rows = 3),
+                )
+            )
+        )
+        runCurrent()
+
+        // Fast press (< 300ms) succeeds silently with no lingering status.
+        session.press("b_quick")
+        runCurrent()
+        val quickId = transport.sent.last().press!!.press_id
+        timeSource += 100.milliseconds
+        transport.push(DesktopMessage(press_result = PressResult(press_id = quickId, ok = true)))
+        runCurrent()
+        assertNull(session.snapshot.value.statuses["b_quick"])
+
+        // Slow press (> 300ms) shows Running then Succeeded, then clears after 1500ms.
+        session.press("b_slow")
+        runCurrent()
+        val slowId = transport.sent.last().press!!.press_id
+        advanceTimeBy(350)
+        timeSource += 350.milliseconds
+        runCurrent()
+        assertEquals(DeckSession.PressStatus.Running, session.snapshot.value.statuses["b_slow"])
+        transport.push(DesktopMessage(press_result = PressResult(press_id = slowId, ok = true)))
+        runCurrent()
+        assertEquals(DeckSession.PressStatus.Succeeded, session.snapshot.value.statuses["b_slow"])
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertNull(session.snapshot.value.statuses["b_slow"])
+
+        // Failed press sets button status AND FailureNotice; re-pressing clears FailureNotice immediately.
+        session.press("b_fail")
+        runCurrent()
+        val failId = transport.sent.last().press!!.press_id
+        transport.push(
+            DesktopMessage(
+                press_result = PressResult(press_id = failId, ok = false, error_message = "exit 3")
+            )
+        )
+        runCurrent()
+        assertEquals(DeckSession.PressStatus.Failed("exit 3"), session.snapshot.value.statuses["b_fail"])
+        assertEquals(
+            DeckSession.FailureNotice(buttonId = "b_fail", title = "Fail", message = "exit 3"),
+            session.snapshot.value.failureNotice,
+        )
+
+        session.press("b_fail")
+        runCurrent()
+        assertNull(session.snapshot.value.failureNotice)
+        assertNull(session.snapshot.value.statuses["b_fail"])
+
+        session.stop()
+    }
+
+    @Test
+    fun tokenInvalidRemovesCachedSnapshot() = runTest {
+        val store = MemorySnapshotStore()
+        store.entries[testComputer.id] = ShowProfile(profile = sampleProfile("Stale"))
+        val transport = FakeTransport()
+
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("revoked"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            snapshotStore = store,
+            transportFactory = { transport },
+        )
+
+        session.start()
+        runCurrent()
+        transport.push(DesktopMessage(rejected = Rejected(reason = Rejected.Reason.REASON_TOKEN_INVALID)))
+        runCurrent()
+
+        assertEquals(DeckSession.State.Failed(DeckSession.Failure.TokenInvalid), session.snapshot.value.state)
+        assertNull(store.entries[testComputer.id])
+    }
+
+    @Test
+    fun sendFailureClosesConnectionAndReconnects() = runTest {
+        var attempts = 0
+        val healthy = FakeTransport()
+
+        val failOnPress = object : DeckTransport {
+            private val incoming = Channel<DesktopMessage>(Channel.UNLIMITED)
+            var closed = false
+
+            fun push(message: DesktopMessage) {
+                incoming.trySend(message)
+            }
+
+            override suspend fun send(message: PhoneMessage) {
+                if (message.press != null) throw ConnectionError.Closed()
+            }
+
+            override suspend fun receive(): DesktopMessage = incoming.receive()
+
+            override fun close() {
+                closed = true
+                incoming.close()
+            }
+        }
+
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            transportFactory = {
+                attempts += 1
+                if (attempts == 1) failOnPress else healthy
+            },
+        )
+
+        session.start()
+        runCurrent()
+        failOnPress.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+
+        session.press("b_quick")
+        runCurrent()
+        assertTrue(failOnPress.closed)
+        assertEquals(DeckSession.State.Reconnecting, session.snapshot.value.state)
+
+        advanceTimeBy(1_000)
+        runCurrent()
+        healthy.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+
+        session.stop()
+    }
+
+    @Test
+    fun profileSwitchAnnouncesAndFolderTrimsOnEdit() = runTest {
+        val transport = FakeTransport()
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            transportFactory = { transport },
+        )
+
+        session.start()
+        runCurrent()
+        transport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        transport.push(DesktopMessage(show_profile = ShowProfile(profile = sampleProfile("Main"))))
+        runCurrent()
+
+        session.openFolder("b_tools")
+        assertEquals(listOf("p_main", "b_tools"), session.snapshot.value.levels.map { it.id })
+
+        // Removing the folder in an edit trims folderPath back to root without announcing.
+        transport.push(
+            DesktopMessage(
+                show_profile = ShowProfile(
+                    profile = Profile(
+                        id = "p_main",
+                        name = "Main",
+                        pages = listOf(Page(buttons = listOf(Button(id = "b_quick", title = "Main", slot = 0)))),
+                    )
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(listOf("p_main"), session.snapshot.value.levels.map { it.id })
+        assertNull(session.snapshot.value.announcedProfile)
+
+        // Switching to another profile announces and clears after 2s.
+        transport.push(
+            DesktopMessage(
+                show_profile = ShowProfile(
+                    profile = Profile(id = "p_other", name = "OBS", pages = listOf(Page()))
+                )
+            )
+        )
+        runCurrent()
+        assertEquals("OBS", session.snapshot.value.announcedProfile)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertNull(session.snapshot.value.announcedProfile)
+
+        session.stop()
+    }
+
+    // --- Real TLS + WebSocket integration tests ---
+
+    @Test
+    fun detectsIncompatibleSubprotocolOverTls() = runBlocking {
         val heldCert = HeldCertificate.Builder()
             .commonName("openstreamdeck.local")
             .addSubjectAlternativeName("openstreamdeck.local")
@@ -173,8 +505,6 @@ class DeckSessionTest {
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(heldCert.certificate.encoded)
         val server = MockWebServer()
         server.useHttps(HandshakeCertificates.Builder().heldCertificate(heldCert).build().sslSocketFactory())
-        // Server accepts upgrade without Sec-WebSocket-Protocol header and immediately closes,
-        // matching apps/desktop/src/phone.rs.
         server.enqueue(
             MockResponse.Builder()
                 .webSocketUpgrade(object : WebSocketListener() {
@@ -190,7 +520,7 @@ class DeckSessionTest {
         try {
             val computer = Computer(
                 id = "0123456789abcdef0123456789abcdef",
-                name = "Old Mac",
+                name = "Old Desktop",
                 hosts = listOf("127.0.0.1"),
                 port = server.port,
                 fingerprint = fingerprint,
@@ -211,7 +541,7 @@ class DeckSessionTest {
     }
 
     @Test
-    fun reportsRejectedTokenAndUsesHostResolver() = runBlocking {
+    fun reportsRejectedTokenAndUsesHostResolverOverTls() = runBlocking {
         val heldCert = HeldCertificate.Builder()
             .commonName("openstreamdeck.local")
             .addSubjectAlternativeName("openstreamdeck.local")
@@ -238,10 +568,9 @@ class DeckSessionTest {
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            // Stored host list is empty; HostResolver supplies 127.0.0.1 dynamically.
             val computer = Computer(
                 id = "0123456789abcdef0123456789abcdef",
-                name = "Mac",
+                name = "Desktop",
                 hosts = emptyList(),
                 port = server.port,
                 fingerprint = fingerprint,
@@ -282,10 +611,10 @@ class DeckSessionTest {
         try {
             val computer = Computer(
                 id = "0123456789abcdef0123456789abcdef",
-                name = "Mac",
+                name = "Desktop",
                 hosts = listOf("127.0.0.1"),
                 port = server.port,
-                fingerprint = ByteArray(32), // Wrong fingerprint
+                fingerprint = ByteArray(32),
             )
             val session = DeckSession(
                 computer = computer,

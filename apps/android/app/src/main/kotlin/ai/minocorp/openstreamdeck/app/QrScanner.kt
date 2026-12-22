@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -41,9 +43,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import zxingcpp.BarcodeReader
 import java.util.concurrent.Executors
+
+private const val DUPLICATE_CODE_COOLDOWN_MS = 2500L
 
 private enum class CameraAccess {
     NotDetermined,
@@ -64,6 +69,18 @@ fun QrScanner(
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         mutableStateOf(if (granted) CameraAccess.Granted else CameraAccess.NotDetermined)
+    }
+
+    // Re-check camera permission when returning from system Settings.
+    LifecycleResumeEffect(context) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            access = CameraAccess.Granted
+        } else if (access == CameraAccess.Granted) {
+            access = CameraAccess.Denied
+        }
+        onPauseOrDispose {}
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -116,6 +133,7 @@ fun QrScanner(
                             )
                             context.startActivity(intent)
                         },
+                        shape = CircleShape,
                     ) {
                         Text(stringResource(R.string.open_settings))
                     }
@@ -147,6 +165,7 @@ private fun CameraPreviewWithQrAnalysis(
             ),
         )
         var lastScanned: String? = null
+        var lastScannedAtMs = 0L
         var boundProvider: ProcessCameraProvider? = null
 
         val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -170,9 +189,15 @@ private fun CameraPreviewWithQrAnalysis(
                                 val text = imageProxy.use { proxy ->
                                     reader.read(proxy).firstOrNull()?.text
                                 }
-                                if (!text.isNullOrEmpty() && text != lastScanned) {
-                                    lastScanned = text
-                                    mainExecutor.execute { currentOnCode(text) }
+                                if (!text.isNullOrEmpty()) {
+                                    val now = SystemClock.elapsedRealtime()
+                                    val isDuplicate = text == lastScanned &&
+                                        (now - lastScannedAtMs) < DUPLICATE_CODE_COOLDOWN_MS
+                                    if (!isDuplicate) {
+                                        lastScanned = text
+                                        lastScannedAtMs = now
+                                        mainExecutor.execute { currentOnCode(text) }
+                                    }
                                 }
                             } catch (_: Throwable) {
                                 // Ignore transient frame decode failures.
@@ -180,11 +205,19 @@ private fun CameraPreviewWithQrAnalysis(
                         }
                     }
 
+                val selector = when {
+                    runCatching { provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) ->
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    runCatching { provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) ->
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> CameraSelector.DEFAULT_BACK_CAMERA
+                }
+
                 try {
                     provider.unbindAll()
                     provider.bindToLifecycle(
                         lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
+                        selector,
                         preview,
                         analysis,
                     )

@@ -10,12 +10,11 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -24,7 +23,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class NsdHostResolver(context: Context) : HostResolver {
     private val nsdManager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
-    private val legacyResolveMutex = Mutex()
+    private val legacyResolveActive = AtomicBoolean(false)
 
     override fun resolve(desktopId: String): Flow<String> = channelFlow {
         val manager = nsdManager ?: return@channelFlow
@@ -95,24 +94,26 @@ class NsdHostResolver(context: Context) : HostResolver {
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 if (serviceInfo.serviceName != desktopId) return
-                // API < 34 allows only one active resolveService call at a time.
+                // API < 34 allows only one active resolveService call at a time; hold the gate
+                // until the async ResolveListener finishes (or synchronous invocation fails).
+                if (!legacyResolveActive.compareAndSet(false, true)) return
                 val resolveListener = object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                        legacyResolveActive.set(false)
+                    }
+
                     override fun onServiceResolved(info: NsdServiceInfo) {
+                        legacyResolveActive.set(false)
                         val host = info.host ?: return
                         if (host.isUsable()) {
                             host.hostAddress?.let { trySend(it) }
                         }
                     }
                 }
-                if (legacyResolveMutex.tryLock()) {
-                    try {
-                        manager.resolveService(serviceInfo, resolveListener)
-                    } catch (_: Throwable) {
-                        // Ignore busy/transient failures.
-                    } finally {
-                        legacyResolveMutex.unlock()
-                    }
+                try {
+                    manager.resolveService(serviceInfo, resolveListener)
+                } catch (_: Throwable) {
+                    legacyResolveActive.set(false)
                 }
             }
         }

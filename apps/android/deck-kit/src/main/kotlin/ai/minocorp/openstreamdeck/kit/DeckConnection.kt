@@ -3,7 +3,6 @@ package ai.minocorp.openstreamdeck.kit
 import deck.v1.DesktopMessage
 import deck.v1.PhoneMessage
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -21,6 +20,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,6 +38,12 @@ internal sealed class ConnectionError(message: String, cause: Throwable? = null)
     class Closed : ConnectionError("Connection closed")
 }
 
+internal interface DeckTransport {
+    suspend fun send(message: PhoneMessage)
+    suspend fun receive(): DesktopMessage
+    fun close()
+}
+
 /**
  * A WebSocket to a desktop, pinned to the SHA-256 of its DER-encoded leaf certificate.
  *
@@ -47,17 +54,17 @@ internal sealed class ConnectionError(message: String, cause: Throwable? = null)
 internal class DeckConnection private constructor(
     private val webSocket: WebSocket,
     private val incoming: Channel<DesktopMessage>,
-) {
-    fun send(message: PhoneMessage) {
+) : DeckTransport {
+    override suspend fun send(message: PhoneMessage) {
         val bytes = PhoneMessage.ADAPTER.encodeByteString(message)
         if (!webSocket.send(bytes)) {
             throw ConnectionError.Closed()
         }
     }
 
-    suspend fun receive(): DesktopMessage = incoming.receive()
+    override suspend fun receive(): DesktopMessage = incoming.receive()
 
-    fun close() {
+    override fun close() {
         webSocket.cancel()
         incoming.close()
     }
@@ -73,13 +80,18 @@ internal class DeckConnection private constructor(
             computer: Computer,
             hostResolver: HostResolver = HostResolver.None,
             baseClient: OkHttpClient = defaultClient,
+            pingIntervalSeconds: Long = PING_INTERVAL_SECONDS,
         ): DeckConnection = coroutineScope {
-            val client = pinnedClient(computer.fingerprint, baseClient)
-            val outcomes = Channel<Result<DeckConnection>>(Channel.UNLIMITED)
-            val tried = LinkedHashSet<String>()
-            val jobs = mutableListOf<Job>()
+            val client = pinnedClient(computer.fingerprint, baseClient, pingIntervalSeconds)
+            val outcomes = Channel<Result<DeckConnection>>(
+                capacity = Channel.UNLIMITED,
+                onUndeliveredElement = { result -> result.getOrNull()?.close() },
+            )
+            val tried = ConcurrentHashMap.newKeySet<String>()
+            val jobs = CopyOnWriteArrayList<Job>()
             val pending = AtomicInteger(0)
             val resolverDone = AtomicBoolean(false)
+            val raceEnded = AtomicBoolean(false)
 
             fun maybeCloseOutcomes() {
                 if (resolverDone.get() && pending.get() == 0) {
@@ -89,9 +101,9 @@ internal class DeckConnection private constructor(
 
             fun tryHost(rawHost: String) {
                 val host = rawHost.trim()
-                if (host.isEmpty() || !tried.add(host)) return
+                if (host.isEmpty() || raceEnded.get() || !tried.add(host)) return
                 pending.incrementAndGet()
-                jobs += launch {
+                val job = launch {
                     val result = try {
                         Result.success(handshake(host, computer.port, client))
                     } catch (cancel: CancellationException) {
@@ -99,14 +111,20 @@ internal class DeckConnection private constructor(
                     } catch (error: Throwable) {
                         Result.failure(error)
                     }
-                    outcomes.trySend(result)
+                    if (raceEnded.get() || !outcomes.trySend(result).isSuccess) {
+                        result.getOrNull()?.close()
+                    }
                     if (pending.decrementAndGet() == 0) {
                         maybeCloseOutcomes()
                     }
                 }
+                jobs += job
+                if (raceEnded.get()) {
+                    job.cancel()
+                }
             }
 
-            for (host in computer.hosts) {
+            for (host in computer.addresses) {
                 tryHost(host)
             }
 
@@ -136,13 +154,18 @@ internal class DeckConnection private constructor(
                     }
                     val error = result.exceptionOrNull()
                     if (error is DeckSession.Failure) {
+                        // A protocol-level failure came from the certificate-pinned desktop itself,
+                        // so waiting for slower candidate hosts cannot produce a valid connection.
                         failure = error
+                        break
                     }
                 }
             } finally {
+                raceEnded.set(true)
                 resolverJob.cancel()
                 jobs.forEach { it.cancel() }
-                // Close any extra connections that succeeded right before cancellation.
+                outcomes.close()
+                // Close any extra connections already buffered in the channel.
                 while (true) {
                     val extra = outcomes.tryReceive().getOrNull()?.getOrNull() ?: break
                     extra.close()
@@ -235,10 +258,16 @@ internal class DeckConnection private constructor(
             }
         }
 
-        private fun pinnedClient(fingerprint: ByteArray, baseClient: OkHttpClient): OkHttpClient {
+        private fun pinnedClient(
+            fingerprint: ByteArray,
+            baseClient: OkHttpClient,
+            pingIntervalSeconds: Long,
+        ): OkHttpClient {
             val expected = fingerprint.copyOf()
             val trustManager = object : X509TrustManager {
-                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    throw CertificateException("Client certificates are not supported")
+                }
 
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
                     val leaf = chain?.firstOrNull()
@@ -261,7 +290,7 @@ internal class DeckConnection private constructor(
                 .hostnameVerifier { _, _ -> true }
                 .protocols(listOf(Protocol.HTTP_1_1))
                 .connectTimeout(HANDSHAKE_TIMEOUT.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-                .pingInterval(PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
+                .pingInterval(pingIntervalSeconds, TimeUnit.SECONDS)
                 .build()
         }
     }
