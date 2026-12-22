@@ -11,6 +11,16 @@
         }
       }
     },
+    "Closes folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 닫기"
+          }
+        }
+      }
+    },
     "Opens folder": {
       "localizations": {
         "ko": {

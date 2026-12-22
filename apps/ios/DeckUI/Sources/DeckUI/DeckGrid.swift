@@ -11,7 +11,6 @@ public struct DeckGridMetrics: Equatable, Sendable {
         self.side = side
     }
 
-    /// The largest square keys that lay `columns` by `rows` out in `size`, with `spacing` between them.
     public static func fitting(columns: Int, rows: Int, in size: CGSize, spacing: CGFloat) -> DeckGridMetrics {
         let columns = max(columns, 1)
         let rows = max(rows, 1)
@@ -19,9 +18,19 @@ public struct DeckGridMetrics: Equatable, Sendable {
         let height = (size.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
         return DeckGridMetrics(columns: columns, rows: rows, side: max(0, min(width, height)).rounded(.down))
     }
+
+    public static func spacing(columns: Int, rows: Int, compact: Bool) -> CGFloat {
+        let dense = max(columns, rows)
+        if compact {
+            if dense >= 8 { return 6 }
+            if dense >= 6 { return 8 }
+            return DeckSpacing.md
+        }
+        if dense >= 7 { return 10 }
+        return DeckSpacing.md
+    }
 }
 
-/// Square keys on a fixed grid, centered in the space it gets. Subviews fill it in reading order.
 public struct DeckGrid: Layout {
     public var columns: Int
     public var rows: Int

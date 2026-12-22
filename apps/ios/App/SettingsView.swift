@@ -1,11 +1,17 @@
 import DeckKit
 import DeckUI
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
+    @State private var draftDeviceName = ""
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -14,16 +20,33 @@ struct SettingsView: View {
                 Section("Computers") {
                     ForEach(model.computers) { computer in
                         NavigationLink(value: computer.id) {
-                            ComputerRow(name: computer.name, status: model.status(of: computer))
+                            ComputerRow(name: computer.displayName, status: model.status(of: computer))
                         }
                     }
-                    Button("Add Computer") { model.sheet = .add }
+                    Button {
+                        model.sheet = .add
+                    } label: {
+                        Label("Add Computer", systemImage: "plus")
+                    }
                 }
+
                 Section {
                     Toggle("Keep Screen On", isOn: $model.keepAwake)
+                    if isPhone {
+                        Toggle("Haptic Feedback", isOn: $model.hapticsEnabled)
+                    }
+                    LabeledContent("Device Name") {
+                        TextField(UIDevice.current.name, text: $draftDeviceName)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .onSubmit { model.updateDeviceName(draftDeviceName) }
+                    }
+                } header: {
+                    Text("Deck")
                 } footer: {
-                    Text("The screen stays on while the deck is open.")
+                    Text("The screen stays on while the deck is open. Your device name appears in OpenStreamDeck on your computer.")
                 }
+
                 Section {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     NavigationLink("Open Source Licenses") { LicensesView() }
@@ -39,9 +62,14 @@ struct SettingsView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        model.updateDeviceName(draftDeviceName)
+                        dismiss()
+                    }
                 }
             }
+            .onAppear { draftDeviceName = model.customDeviceName }
+            .onDisappear { model.updateDeviceName(draftDeviceName) }
         }
     }
 }
@@ -52,7 +80,7 @@ extension AppModel {
         switch session.state {
         case .connected: return .connected
         case .connecting, .reconnecting: return .connecting
-        case .failed: return .notConnected
+        case .offline, .failed: return .notConnected
         }
     }
 }
@@ -65,28 +93,47 @@ struct ComputerDetailView: View {
 
     var body: some View {
         if let computer = model.computers.first(where: { $0.id == id }) {
+            let status = model.status(of: computer)
             Form {
                 Section {
-                    LabeledContent("Name", value: computer.name)
-                    LabeledContent("Status", value: model.status(of: computer).text)
+                    LabeledContent("Name", value: computer.displayName)
+                    LabeledContent("Status") {
+                        HStack(spacing: DeckSpacing.sm) {
+                            if status == .connecting {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Circle()
+                                    .fill(status.indicatorColor)
+                                    .frame(width: 8, height: 8)
+                            }
+                            Text(status.text)
+                        }
+                    }
                 }
+
                 if computer.id != model.currentID {
                     Section {
                         Button("Connect to This Computer") { model.select(computer.id) }
                     }
+                } else if status != .connected {
+                    Section {
+                        Button("Reconnect") { model.reconnect() }
+                    }
                 }
+
                 Section {
                     Button("Remove This Computer", role: .destructive) { confirming = true }
                 } footer: {
                     Text("To connect again, scan a new code on this computer.")
                 }
             }
-            .navigationTitle(computer.name)
+            .navigationTitle(computer.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Remove this computer?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Remove", role: .destructive, action: forget)
             } message: {
-                Text(computer.name)
+                Text(computer.displayName)
             }
         }
     }

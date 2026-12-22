@@ -13,7 +13,8 @@ public struct PairingLink: Hashable, Sendable {
         else { return nil }
         let query = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }) { first, _ in first }
         guard let id = query["id"].flatMap({ Self.hex($0, bytes: 16) }),
-              let hosts = query["host"]?.split(separator: ",").map(String.init), !hosts.isEmpty,
+              let hosts = query["host"]?.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).filter({ !$0.isEmpty }),
+              !hosts.isEmpty,
               let port = query["port"].flatMap({ UInt16($0) }), port > 0,
               let fingerprint = query["fp"].flatMap({ Self.hex($0, bytes: 32) }),
               let code = query["code"].flatMap({ Self.hex($0, bytes: 16) })
@@ -23,6 +24,11 @@ public struct PairingLink: Hashable, Sendable {
         self.port = port
         self.fingerprint = Data(hex: fingerprint)
         self.code = code
+    }
+
+    public init?(string: String) {
+        guard let url = URL(string: string.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        self.init(url)
     }
 
     private static func hex(_ value: String, bytes: Int) -> String? {

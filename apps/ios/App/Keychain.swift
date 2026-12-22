@@ -14,11 +14,18 @@ enum Keychain {
     }
 
     static func setToken(_ token: String, for id: String) {
-        SecItemDelete(item(id) as CFDictionary)
-        var attributes = item(id)
-        attributes[kSecValueData as String] = Data(token.utf8)
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(attributes as CFDictionary, nil)
+        let data = Data(token.utf8)
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(item(id) as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            var attributes = item(id)
+            attributes[kSecValueData as String] = data
+            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(attributes as CFDictionary, nil)
+        }
     }
 
     static func removeToken(for id: String) {

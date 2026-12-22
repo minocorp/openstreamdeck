@@ -20,13 +20,22 @@ struct DeckGridMetricsTests {
         #expect(DeckGridMetrics.fitting(columns: 0, rows: 0, in: CGSize(width: 100, height: 100), spacing: 12).columns == 1)
     }
 
+    @Test func adaptiveSpacingCompressesDenseCompactGrids() {
+        #expect(DeckGridMetrics.spacing(columns: 5, rows: 3, compact: true) == 12)
+        #expect(DeckGridMetrics.spacing(columns: 6, rows: 4, compact: true) == 8)
+        #expect(DeckGridMetrics.spacing(columns: 8, rows: 8, compact: true) == 6)
+        #expect(DeckGridMetrics.spacing(columns: 6, rows: 4, compact: false) == 12)
+        #expect(DeckGridMetrics.spacing(columns: 8, rows: 4, compact: false) == 10)
+    }
+
     @Test(arguments: [(2, 2), (3, 2), (5, 3), (3, 5), (8, 4), (4, 8), (8, 8)])
     func gridAlwaysFits(columns: Int, rows: Int) {
         let size = CGSize(width: 358, height: 640)
-        let metrics = DeckGridMetrics.fitting(columns: columns, rows: rows, in: size, spacing: 12)
+        let spacing = DeckGridMetrics.spacing(columns: columns, rows: rows, compact: true)
+        let metrics = DeckGridMetrics.fitting(columns: columns, rows: rows, in: size, spacing: spacing)
         #expect(metrics.side > 0)
-        #expect(CGFloat(metrics.columns) * metrics.side + CGFloat(metrics.columns - 1) * 12 <= size.width)
-        #expect(CGFloat(metrics.rows) * metrics.side + CGFloat(metrics.rows - 1) * 12 <= size.height)
+        #expect(CGFloat(metrics.columns) * metrics.side + CGFloat(metrics.columns - 1) * spacing <= size.width)
+        #expect(CGFloat(metrics.rows) * metrics.side + CGFloat(metrics.rows - 1) * spacing <= size.height)
     }
 }
 

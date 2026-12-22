@@ -10,6 +10,8 @@ struct KeyPage: View {
                 section("Artwork") {
                     sample("Background", DeckKey("Capture", icon: .symbol("camera.viewfinder"), background: .blue))
                     sample("Plain", DeckKey("Terminal", icon: .symbol("apple.terminal.fill")))
+                    sample("Navigation", DeckKey("Back", icon: .symbol("arrow.backward"), role: .navigation))
+                    sample("Empty", DeckEmptyKey())
                     sample("Picture", DeckKey("Figma", icon: .image(Image(systemName: "app.dashed"))))
                     sample("Title only", DeckKey("VPN"))
                     sample("Artwork only", DeckKey("", icon: .symbol("headphones"), background: .blue))
@@ -81,7 +83,8 @@ struct GridPage: View {
 
     private func grid(_ keys: [SampleKey], columns: Int, rows: Int) -> some View {
         let shown = keys.prefix(columns * rows)
-        return DeckGrid(columns: columns, rows: rows) {
+        let spacing = DeckGridMetrics.spacing(columns: columns, rows: rows, compact: true)
+        return DeckGrid(columns: columns, rows: rows, spacing: spacing) {
             ForEach(shown) { key in
                 DeckKey(key.title, icon: .symbol(key.symbol), background: key.color, isFolder: key.isFolder)
             }
@@ -96,6 +99,14 @@ struct GridPage: View {
 struct RowsPage: View {
     var body: some View {
         List {
+            Section("DeckIconMark") {
+                HStack {
+                    Spacer()
+                    DeckIconMark(size: 72)
+                    Spacer()
+                }
+                .padding(.vertical, DeckSpacing.md)
+            }
             Section("ComputerRow") {
                 ComputerRow(name: "MacBook Pro", status: .connected)
                 ComputerRow(name: "Mac mini", status: .connecting)

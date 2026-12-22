@@ -48,7 +48,6 @@ enum SampleDeck {
     ]
 }
 
-/// Pictures that stand in for a photo and an app icon, drawn once so the catalog needs no assets.
 @MainActor
 enum SampleArt {
     static let photo = render(

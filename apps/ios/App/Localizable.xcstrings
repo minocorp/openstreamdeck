@@ -31,6 +31,16 @@
         }
       }
     },
+    "Allow local network access in Settings to connect to computers on your network.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "같은 네트워크의 컴퓨터에 연결하려면 설정에서 로컬 네트워크 접근을 허용해 주세요."
+          }
+        }
+      }
+    },
     "Back": {
       "localizations": {
         "ko": {
@@ -141,12 +151,42 @@
         }
       }
     },
+    "Deck": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "덱"
+          }
+        }
+      }
+    },
+    "Device Name": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기기 이름"
+          }
+        }
+      }
+    },
     "Done": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "완료"
+          }
+        }
+      }
+    },
+    "Haptic Feedback": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "햅틱 피드백"
           }
         }
       }
@@ -177,6 +217,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "화면 켜 두기"
+          }
+        }
+      }
+    },
+    "Local Network Access Needed": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 네트워크 접근 권한 필요"
           }
         }
       }
@@ -221,6 +271,16 @@
         }
       }
     },
+    "No Network": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "네트워크 없음"
+          }
+        }
+      }
+    },
     "Not Paired": {
       "localizations": {
         "ko": {
@@ -251,12 +311,12 @@
         }
       }
     },
-    "Open the code's link on this device instead.": {
+    "Open or paste the pairing link on this device instead.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "대신 이 기기에서 코드의 링크를 열어 주세요."
+            "value": "대신 이 기기에서 페어링 링크를 열거나 붙여넣어 주세요."
           }
         }
       }
@@ -277,6 +337,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "QR 카메라"
+          }
+        }
+      }
+    },
+    "Reconnect": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 연결"
           }
         }
       }
@@ -361,12 +431,12 @@
         }
       }
     },
-    "The screen stays on while the deck is open.": {
+    "The screen stays on while the deck is open. Your device name appears in OpenStreamDeck on your computer.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "덱이 열려 있는 동안 화면이 꺼지지 않아요."
+            "value": "덱이 열려 있는 동안 화면이 꺼지지 않아요. 기기 이름은 컴퓨터의 OpenStreamDeck에 표시돼요."
           }
         }
       }
@@ -417,6 +487,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다시 연결하려면 이 컴퓨터에서 새 코드를 찍어야 해요."
+          }
+        }
+      }
+    },
+    "Try Again": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 시도"
           }
         }
       }
