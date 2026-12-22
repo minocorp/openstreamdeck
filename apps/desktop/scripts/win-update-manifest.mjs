@@ -26,10 +26,14 @@ const privateKey = createPrivateKey({ key: Buffer.concat([pkcs8Header, seed]), f
 const baseUrl = prefix.endsWith("/") ? prefix : `${prefix}/`;
 const manifest = { version };
 
+const validArches = new Set(["x64", "arm64"]);
+
 for (const entry of entries) {
-  const [arch, file] = entry.split("=", 2);
-  if (!arch || !file) {
-    console.error(`Invalid entry "${entry}", expected <arch>=<path>`);
+  const sep = entry.indexOf("=");
+  const arch = sep > 0 ? entry.slice(0, sep) : "";
+  const file = sep > 0 ? entry.slice(sep + 1) : "";
+  if (!validArches.has(arch) || !file) {
+    console.error(`Invalid entry "${entry}", expected x64=<path> or arm64=<path>`);
     process.exit(1);
   }
   const bytes = readFileSync(file);

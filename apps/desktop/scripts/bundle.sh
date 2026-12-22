@@ -4,6 +4,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+if [ ! -f editor/dist/index.html ]; then
+  echo "error: editor/dist/index.html is missing; run 'mise run desktop:editor' first" >&2
+  exit 1
+fi
+
 app=target/OpenStreamDeck.app
 pkgid=$(cargo pkgid)
 version=${pkgid##*[#@]}
@@ -22,6 +27,7 @@ cp macos/Info.plist "$app/Contents/"
 xcrun actool ../../assets/AppIcon.icon --compile "$app/Contents/Resources" \
   --platform macosx --target-device mac --minimum-deployment-target 13.0 --app-icon AppIcon \
   --output-partial-info-plist target/AppIcon.plist --errors --warnings > /dev/null
+rm -f target/AppIcon.plist
 
 sparkle=$app/Contents/Frameworks/Sparkle.framework
 ditto "$(mise where github:sparkle-project/Sparkle)/Sparkle.framework" "$sparkle"
