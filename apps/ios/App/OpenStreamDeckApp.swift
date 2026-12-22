@@ -21,6 +21,10 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
 
+    private var idleTimerDisabled: Bool {
+        model.keepAwake && model.current != nil
+    }
+
     var body: some View {
         @Bindable var model = model
         Group {
@@ -30,6 +34,7 @@ struct RootView: View {
                 DeckView(session: model.session)
             }
         }
+        .environment(\.deckHapticsEnabled, model.hapticsEnabled)
         .sheet(item: $model.sheet, onDismiss: model.cancelPairing) { sheet in
             switch sheet {
             case .add: AddComputerView()
@@ -38,13 +43,17 @@ struct RootView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
-            case .active: model.setActive(true)
-            case .background: model.setActive(false)
-            default: break
+            case .active:
+                model.setActive(true)
+                UIApplication.shared.isIdleTimerDisabled = idleTimerDisabled
+            case .background:
+                model.setActive(false)
+            default:
+                break
             }
         }
-        .onChange(of: model.keepAwake, initial: true) { _, keepAwake in
-            UIApplication.shared.isIdleTimerDisabled = keepAwake
+        .onChange(of: idleTimerDisabled, initial: true) { _, disabled in
+            UIApplication.shared.isIdleTimerDisabled = disabled
         }
         .preferredColorScheme(.dark)
     }
@@ -55,15 +64,22 @@ struct WelcomeView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("No Computers", systemImage: "laptopcomputer")
+            VStack(spacing: DeckSpacing.lg) {
+                DeckIconMark(size: 72)
+                Text("No Computers")
+                    .font(.title2.bold())
+            }
         } description: {
             Text("Install OpenStreamDeck on your computer, then add it here.")
         } actions: {
             Button("Add Computer") { model.sheet = .add }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
                 .controlSize(.large)
         }
-        .background(DeckColor.background)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DeckColor.deck)
+        .onAppear { Orientation.lock(.allButUpsideDown) }
     }
 }
 
@@ -73,8 +89,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Turns an iPhone to the shape of the deck's grid: wide grids sideways, tall ones upright. An iPad turns freely
-/// and fits the grid to whichever way it is held.
 @MainActor
 enum Orientation {
     fileprivate static var allowed = UIInterfaceOrientationMask.allButUpsideDown

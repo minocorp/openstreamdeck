@@ -7,6 +7,7 @@ struct QRScanner: View {
     let onCode: (String) -> Void
     @State private var access = AVCaptureDevice.authorizationStatus(for: .video)
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -15,7 +16,7 @@ struct QRScanner: View {
             case .authorized where AVCaptureDevice.default(for: .video) != nil:
                 CameraPreview(onCode: onCode)
             case .authorized:
-                notice("Camera Unavailable", "Open the code's link on this device instead.")
+                notice("Camera Unavailable", "Open or paste the pairing link on this device instead.")
             case .notDetermined:
                 Color.black.task {
                     access = await AVCaptureDevice.requestAccess(for: .video) ? .authorized : .denied
@@ -27,11 +28,17 @@ struct QRScanner: View {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
                     .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
                 }
             }
         }
         .environment(\.colorScheme, .dark)
         .accessibilityLabel("QR Camera")
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                access = AVCaptureDevice.authorizationStatus(for: .video)
+            }
+        }
     }
 
     private func notice(_ title: LocalizedStringKey, _ message: LocalizedStringKey) -> some View {
@@ -73,7 +80,6 @@ private final class PreviewView: UIView {
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var observation: NSKeyValueObservation?
 
-    /// Turns the picture with the interface, which follows the deck's grid and may be sideways.
     func keepUpright(_ device: AVCaptureDevice) {
         let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
         self.rotation = rotation
@@ -90,29 +96,50 @@ private final class Camera: NSObject, AVCaptureMetadataOutputObjectsDelegate {
     let device = AVCaptureDevice.default(for: .video)
     var onCode: (String) -> Void
     private let queue = DispatchQueue(label: "ai.minocorp.openstreamdeck.camera")
+    private var configured = false
     private var last: String?
+    private var resetTask: Task<Void, Never>?
 
     init(onCode: @escaping (String) -> Void) {
         self.onCode = onCode
         super.init()
-        guard let device,
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input)
-        else { return }
-        session.addInput(input)
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else { return }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
     }
 
     func start() {
-        queue.async { [session] in session.startRunning() }
+        let shouldConfigure = !configured
+        configured = true
+        let session = self.session
+        let device = self.device
+        let delegate: any AVCaptureMetadataOutputObjectsDelegate = self
+        queue.async {
+            if shouldConfigure, let device {
+                session.beginConfiguration()
+                defer { session.commitConfiguration() }
+                if let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) {
+                    session.addInput(input)
+                }
+                let output = AVCaptureMetadataOutput()
+                if session.canAddOutput(output) {
+                    session.addOutput(output)
+                    output.setMetadataObjectsDelegate(delegate, queue: .main)
+                    output.metadataObjectTypes = [.qr]
+                }
+            }
+            if !session.isRunning {
+                session.startRunning()
+            }
+        }
     }
 
     func stop() {
-        queue.async { [session] in session.stopRunning() }
+        resetTask?.cancel()
+        resetTask = nil
+        let session = self.session
+        queue.async {
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
     }
 
     nonisolated func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
@@ -120,6 +147,12 @@ private final class Camera: NSObject, AVCaptureMetadataOutputObjectsDelegate {
         MainActor.assumeIsolated {
             guard let code, code != last else { return }
             last = code
+            resetTask?.cancel()
+            resetTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(2500))
+                guard !Task.isCancelled else { return }
+                self?.last = nil
+            }
             onCode(code)
         }
     }
