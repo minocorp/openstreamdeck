@@ -73,3 +73,7 @@ Its secrets live in the `release` environment: `ANDROID_KEYSTORE` (base64 keysto
 ## Pair a phone
 
 Open the app, choose Connect Phone… from its menu bar icon, and scan the code with the iOS or Android app.
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 Mino. The license covers the code, not the OpenStreamDeck name and icon.
