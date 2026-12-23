@@ -2,14 +2,15 @@
 
 Turn an iPhone, iPad, or Android device into a deck of buttons for your Mac or Windows PC.
 
-Download the desktop app from the [latest release](https://github.com/minocorp/openstreamdeck/releases/latest). It updates itself.
+Try it at [openstreamdeck.minocorp.io](https://openstreamdeck.minocorp.io), or download the desktop app from the [latest release](https://github.com/minocorp/openstreamdeck/releases/latest). It updates itself.
 
-OpenStreamDeck collects no data. See the [privacy policy](PRIVACY.md).
+The apps collect no data. See the [privacy policy](PRIVACY.md).
 
 - `apps/desktop`: the macOS menu bar and Windows system tray app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.
 - `apps/desktop/editor`: the editor the desktop app opens in your browser, written in React.
 - `apps/ios`: the iPhone and iPad app, written in SwiftUI.
 - `apps/android`: the Android app, written in Kotlin and Jetpack Compose.
+- `apps/site`: the website, a Cloudflare Worker. See [its design](apps/site/DESIGN.md).
 - `protocol`: the Protobuf messages between phone and desktop.
 
 Buttons can press a hotkey, open an app, file or URL, type text, send a media key, run a Shortcut (on Mac) or a shell command, or open a folder of more buttons. Profiles can switch with the app in front.

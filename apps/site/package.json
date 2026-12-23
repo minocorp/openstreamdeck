@@ -1,0 +1,25 @@
+{
+  "name": "openstreamdeck-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && tsc && tsc -p worker",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "font": "node scripts/font.ts",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "@fontsource-variable/anybody": "5.3.1",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.3",
+    "@types/node": "^26.0.0",
+    "cf": "1.1.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
