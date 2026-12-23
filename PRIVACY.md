@@ -2,7 +2,7 @@
 
 Effective December 23, 2026.
 
-OpenStreamDeck is made by Mino ([minocorp.io](https://minocorp.io)). It turns an iPhone, iPad, or Android device into buttons for your own Mac or Windows PC. This policy covers the iPhone, iPad, Android, Mac, and Windows apps, and the website [openstreamdeck.minocorp.io](https://openstreamdeck.minocorp.io).
+OpenStreamDeck is made by Mino ([minocorp.io](https://minocorp.io)). It turns an iPhone, iPad, or Android device into buttons for your own Mac or Windows PC. This policy covers the iPhone, iPad, Android, Mac, and Windows apps, and the website [openstreamdeck.com](https://openstreamdeck.com).
 
 ## What we collect
 

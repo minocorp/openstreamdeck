@@ -112,8 +112,8 @@ const en = {
   color: { red: "Red", orange: "Orange", mustard: "Mustard", green: "Green", teal: "Teal", blue: "Blue", purple: "Purple", pink: "Pink" },
   replies: [["On my way,", "five minutes."], ["Looks good,", "ship it."], ["Can we do", "this by email?"]],
   window: { notes: "Notes", notesBody: "Keys I still need\n\nMute everyone\nOrder lunch\nLook busy", terminal: "Terminal", message: "Message", messageBody: "Thanks, I'll take a look this afternoon." },
-  terminal: ["Building…", "Uploading…", "Live."],
-  done: " done",
+  terminal: [["Building…", "Built"], ["Uploading…", "Uploaded"]],
+  live: "Live",
   remote: {
     title: "Deck",
     connecting: "Connecting to the page…",
@@ -242,8 +242,8 @@ const ko: Text = {
   color: { red: "빨강", orange: "주황", mustard: "겨자", green: "초록", teal: "청록", blue: "파랑", purple: "보라", pink: "분홍" },
   replies: [["가는 중,", "5분만요."], ["좋아요,", "내보내죠."], ["그건 그냥", "메일로 하죠."]],
   window: { notes: "메모", notesBody: "아직 못 만든 키\n\n모두 음소거\n점심 주문\n바쁜 척하기", terminal: "터미널", message: "메시지", messageBody: "감사합니다. 오후에 확인해 볼게요." },
-  terminal: ["빌드 중…", "올리는 중…", "배포 완료."],
-  done: " 완료",
+  terminal: [["빌드 중…", "빌드 완료"], ["올리는 중…", "업로드 완료"]],
+  live: "배포 완료",
   remote: {
     title: "덱",
     connecting: "페이지에 연결하는 중…",

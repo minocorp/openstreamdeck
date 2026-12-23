@@ -165,14 +165,22 @@ export async function message() {
   }
 }
 export async function deploy() {
-  const body = openWindow(t.window.terminal, "$ ./deploy.sh", "shell");
-  for (const [index, line] of t.terminal.entries()) {
+  const body = openWindow(t.window.terminal, "", "shell");
+  const print = (className: string, textContent: string) => {
+    const line = Object.assign(document.createElement("p"), { className, textContent });
+    body.append(line);
+    return line;
+  };
+  print("prompt", "./deploy.sh");
+  for (const [doing, done] of t.terminal) {
     await wait(260);
-    body.textContent += `\n${line}`;
-    if (index === t.terminal.length - 1) break;
-    await wait(420);
-    body.textContent += t.done;
+    const line = print("doing", doing!);
+    await wait(620);
+    line.className = "ok";
+    line.textContent = done!;
   }
+  await wait(260);
+  print("live", t.live);
 }
 export function screenshot() {
   sound.shutter();

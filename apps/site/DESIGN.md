@@ -43,4 +43,4 @@ mise run site:test
 
 ## Going live
 
-A merge to `main` that touches `apps/site` deploys it (`.github/workflows/site.yml`) as the Worker `mino-openstreamdeck-site`. `minocorp/infra` makes the deploy token, which this repository has as the secret `CLOUDFLARE_WORKERS_TOKEN`, and connects `openstreamdeck.minocorp.io` to the Worker.
+A merge to `main` that touches `apps/site` deploys it (`.github/workflows/site.yml`) as the Worker `mino-openstreamdeck-site`. `minocorp/infra` makes the deploy token, which this repository has as the secret `CLOUDFLARE_WORKERS_TOKEN`, and connects `openstreamdeck.com` to the Worker.
