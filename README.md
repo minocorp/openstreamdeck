@@ -11,6 +11,7 @@ The apps collect no data. See the [privacy policy](PRIVACY.md).
 - `apps/ios`: the iPhone and iPad app, written in SwiftUI.
 - `apps/android`: the Android app, written in Kotlin and Jetpack Compose.
 - `apps/site`: the website, a Cloudflare Worker. See [its design](apps/site/DESIGN.md).
+- `apps/film`: the promo film. Code draws every frame and makes the sound. See [how to make it](apps/film/README.md).
 - `protocol`: the Protobuf messages between phone and desktop.
 
 Buttons can press a hotkey, open an app, file or URL, type text, send a media key, run a Shortcut (on Mac) or a shell command, or open a folder of more buttons. Profiles can switch with the app in front.
