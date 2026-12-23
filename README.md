@@ -18,17 +18,17 @@ Turn an iPhone, iPad or Android device into a deck of keys for your Mac or Windo
 
 ## What it does
 
-| <img src="assets/readme/follow.webp" alt="A phone with call keys next to a video call window"> | <img src="assets/readme/make.webp" alt="The editor window naming a new key while the phone shows it"> | <img src="assets/readme/grid.webp" alt="A phone with a grid of sixty-four small keys"> |
-| :-- | :-- | :-- |
-| **Follows your apps.** Give an app its own profile, and the keys switch when you switch to it. | **Yours to make.** Pick a key's action, name, color and icon on the computer. The phone changes as you go. | **Any size.** From 2 to 8 keys a side. An iPhone turns to fit the shape. |
+<p align="center">
+<img src="assets/readme/follow.webp" alt="A phone with call keys next to a video call window" width="32%">
+<img src="assets/readme/make.webp" alt="The editor window naming a new key while the phone shows it" width="32%">
+<img src="assets/readme/grid.webp" alt="A phone with a grid of sixty-four small keys" width="32%">
+</p>
 
-A key can:
+- **Follows your apps.** Give an app its own profile, and the keys switch when you switch to it.
+- **Yours to make.** Pick a key's action, name, color and icon on the computer. The phone changes as you go.
+- **Any size.** From 2 to 8 keys a side. An iPhone turns to fit the shape.
 
-- press a keyboard shortcut or a media key
-- open an app, a file or a website
-- type text you saved
-- run a shell command, or a Shortcut on a Mac
-- open a folder with more keys
+A key can press a keyboard shortcut or a media key, open an app, a file or a website, type saved text, run a shell command or a Mac Shortcut, or open a folder with more keys.
 
 ## Get started
 
