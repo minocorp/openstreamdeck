@@ -1,0 +1,8 @@
+{
+  "name": "openstreamdeck-film",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "^1.61.0"
+  }
+}
