@@ -1,6 +1,7 @@
 import { BRAND, COLOR } from "./colors";
 import { icon } from "./deck";
 import { $, t, wait } from "./device";
+import { person } from "./person";
 import { sound, TRACKS } from "./sound";
 
 // The three apps in the "app in front" scene. Each one is small, but it really does what its keys say.
@@ -59,8 +60,26 @@ const code: Line[] = [
   { text: "});" },
 ];
 const codeState = $("#code-state");
+/** One group for each kind of word, in the order of KINDS. */
+const WORDS = /("[^"]*")|\b(import|from|const|return|true)\b|\b(on|log|run|test|expect|toBe|press)(?=\()|\b(deck|key|action|console)\b/g;
+const KINDS = ["string", "keyword", "call", "name"];
 function drawCode() {
-  $("#code").replaceChildren(...code.map(({ text, mark }) => Object.assign(document.createElement("span"), { textContent: text || " ", className: mark ?? "" })));
+  $("#code").replaceChildren(
+    ...code.map(({ text, mark }) => {
+      const line = Object.assign(document.createElement("span"), { className: mark ?? "" });
+      if (!text || mark === "off") line.textContent = text || " ";
+      else {
+        let end = 0;
+        for (const word of text.matchAll(WORDS)) {
+          const kind = KINDS[word.slice(1).findIndex(Boolean)]!;
+          line.append(text.slice(end, word.index), Object.assign(document.createElement("b"), { className: kind, textContent: word[0] }));
+          end = word.index + word[0].length;
+        }
+        line.append(text.slice(end));
+      }
+      return line;
+    }),
+  );
 }
 drawCode();
 let job = 0;
@@ -101,15 +120,16 @@ export const editor = {
 /* Video call */
 const state = { mic: true, camera: true, hand: false, share: false, here: true };
 const PEOPLE = [
-  ["Ada", COLOR.teal],
-  ["Lin", COLOR.orange],
-  ["Sam", COLOR.pink],
-];
+  ["Ada", COLOR.teal, person("#f0c39c", "#2b211c", "#f4efe6", 0)],
+  ["Lin", COLOR.orange, person("#8d5a3b", "#17120f", "#f2d16b", 1)],
+  ["Sam", COLOR.pink, person("#e6ad84", "#5b2f1c", "#2c3e66", 2)],
+] as const;
+const YOU = person("#f3cfae", "#1d1a1c", "#17181c", 3);
 function drawCall() {
   const { mic, camera, hand, share, here } = state;
   const tile = (color: string, big: string, name: string, more = "") => `<div class="tile" style="background:${color}">${big}<small>${name}</small>${more}</div>`;
-  const others = PEOPLE.map(([name, color]) => tile(color!, name![0]!, name!)).join("");
-  const you = tile(camera ? BRAND : "#3a3a3d", share ? icon("monitor-arrow-up") : camera ? t.front.you : icon("user"), share ? t.front.screen : mic ? t.front.you : t.front.mutedName, hand ? `<b>${icon("hand-palm")}</b>` : "");
+  const others = PEOPLE.map(([name, color, face]) => tile(color, face, name)).join("");
+  const you = tile(camera ? BRAND : "#3a3a3d", share ? icon("monitor-arrow-up") : camera ? YOU : icon("user"), share ? t.front.screen : mic ? t.front.you : t.front.mutedName, hand ? `<b>${icon("hand-palm")}</b>` : "");
   $("#call").innerHTML = others + (here ? you : "");
   $("#call-state").textContent = !here ? t.front.left : mic ? t.front.micOn : t.front.micOff;
 }
