@@ -106,7 +106,7 @@ enum Orientation {
             for window in scene.windows {
                 window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
         }
     }
 }
