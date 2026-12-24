@@ -108,6 +108,12 @@ dir = "apps/ios"
 depends = ["ios:generate"]
 run = "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build"
 
+[tasks."ios:live"]
+description = "Run DeckKit's live tests against a desktop started on a throwaway data folder"
+dir = "apps/ios"
+depends = ["ios:generate"]
+run = "scripts/live.sh"
+
 [tasks."ios:archive"]
 description = "Archive the iOS app for the App Store; needs the Apple Distribution certificate and the App Store profile"
 dir = "apps/ios"
