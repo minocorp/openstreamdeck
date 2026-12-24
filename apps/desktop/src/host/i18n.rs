@@ -1,4 +1,4 @@
-use crate::os::Platform;
+use crate::{core::config::MediaKey, os::Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -23,6 +23,53 @@ impl Lang {
 
     pub fn default_profile(self) -> &'static str {
         self.pick("Default", "기본")
+    }
+
+    pub fn folder(self) -> &'static str {
+        self.pick("Folder", "폴더")
+    }
+
+    pub fn open(self) -> &'static str {
+        self.pick("Open", "열기")
+    }
+
+    pub fn type_text(self) -> &'static str {
+        self.pick("Type Text", "텍스트 입력")
+    }
+
+    pub fn shortcut(self) -> &'static str {
+        self.pick("Shortcut", "단축어")
+    }
+
+    pub fn shell(self) -> &'static str {
+        self.pick("Command", "명령")
+    }
+
+    pub fn mic_on(self) -> &'static str {
+        self.pick("Mic On", "마이크 켜짐")
+    }
+
+    pub fn mic_off(self) -> &'static str {
+        self.pick("Mic Off", "마이크 꺼짐")
+    }
+
+    pub fn steps(self, count: usize) -> String {
+        match (self, count) {
+            (Lang::En, 1) => "1 Step".into(),
+            (Lang::En, _) => format!("{count} Steps"),
+            (Lang::Ko, _) => format!("동작 {count}개"),
+        }
+    }
+
+    pub fn media(self, key: MediaKey) -> &'static str {
+        match key {
+            MediaKey::PlayPause => self.pick("Play/Pause", "재생/일시정지"),
+            MediaKey::NextTrack => self.pick("Next Track", "다음 곡"),
+            MediaKey::PreviousTrack => self.pick("Previous Track", "이전 곡"),
+            MediaKey::VolumeUp => self.pick("Volume Up", "볼륨 높이기"),
+            MediaKey::VolumeDown => self.pick("Volume Down", "볼륨 낮추기"),
+            MediaKey::Mute => self.pick("Mute", "음소거"),
+        }
     }
 
     pub fn button_not_found(self) -> &'static str {

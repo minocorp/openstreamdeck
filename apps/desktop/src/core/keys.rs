@@ -1,5 +1,7 @@
 use std::{fmt, str::FromStr};
 
+use crate::os::Platform;
+
 pub const META: &str = if cfg!(windows) { "win" } else { "cmd" };
 
 const SYMBOLS: &str = "`-=[]\\;',./";
@@ -97,6 +99,50 @@ impl fmt::Display for Key {
                 f.write_str(name)
             }
         }
+    }
+}
+
+impl Hotkey {
+    /// The way the system itself writes a shortcut: `⇧⌘4` on a Mac, `Win+Shift+S` on Windows.
+    pub fn symbols(&self, platform: Platform) -> String {
+        let m = self.modifiers;
+        match platform {
+            Platform::Macos => [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.meta, "⌘")]
+                .into_iter()
+                .filter_map(|(on, symbol)| on.then_some(symbol.to_owned()))
+                .chain([self.key.label(platform)])
+                .collect(),
+            Platform::Windows => [(m.meta, "Win"), (m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift")]
+                .into_iter()
+                .filter_map(|(on, name)| on.then_some(name.to_owned()))
+                .chain([self.key.label(platform)])
+                .collect::<Vec<_>>()
+                .join("+"),
+        }
+    }
+}
+
+impl Key {
+    fn label(self, platform: Platform) -> String {
+        let (mac, windows) = match self {
+            Key::Char(c) => return c.to_ascii_uppercase().to_string(),
+            Key::F(n) => return format!("F{n}"),
+            Key::Left => ("←", "Left"),
+            Key::Up => ("↑", "Up"),
+            Key::Right => ("→", "Right"),
+            Key::Down => ("↓", "Down"),
+            Key::PageUp => ("⇞", "PgUp"),
+            Key::PageDown => ("⇟", "PgDn"),
+            Key::Home => ("↖", "Home"),
+            Key::End => ("↘", "End"),
+            Key::Tab => ("⇥", "Tab"),
+            Key::Enter => ("↩", "Enter"),
+            Key::Escape => ("⎋", "Esc"),
+            Key::Space => ("Space", "Space"),
+            Key::Backspace => ("⌫", "Backspace"),
+            Key::Delete => ("⌦", "Del"),
+        };
+        if platform == Platform::Windows { windows.into() } else { mac.into() }
     }
 }
 

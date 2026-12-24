@@ -81,6 +81,13 @@ pub trait Os: Send + Sync + 'static {
     fn hotkey(&self, hotkey: Hotkey) -> Result<(), Failure>;
     fn text(&self, text: &str) -> Result<(), Failure>;
     fn media(&self, key: MediaKey) -> Result<(), Failure>;
+    /// Whether the microphone in use is muted, or nothing if there is none.
+    fn mic_muted(&self) -> Option<bool> {
+        None
+    }
+    fn set_mic_muted(&self, _muted: bool) -> Result<(), Failure> {
+        Err(Failure::Unsupported)
+    }
     fn shell(&self, command: &str) -> Command;
     fn open(&self, target: &str) -> Result<(), Failure>;
     fn shortcut(&self, name: &str) -> Option<Command>;

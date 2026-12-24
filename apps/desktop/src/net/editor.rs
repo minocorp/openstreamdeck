@@ -93,6 +93,8 @@ impl Running {
 #[ts(export)]
 pub struct EditorState {
     pub config: Arc<Config>,
+    #[ts(type = "number")]
+    pub revision: u64,
     pub previews: BTreeMap<String, Preview>,
     pub desktop_name: String,
     pub platform: Platform,
@@ -268,6 +270,7 @@ async fn asset(uri: Uri) -> Response {
 fn editor_state(editor: &Editor, config: Arc<Config>) -> EditorState {
     EditorState {
         previews: editor.core.previews(&config),
+        revision: editor.core.revision(),
         config,
         desktop_name: editor.core.desktop_name.clone(),
         platform: editor.core.os.platform(),

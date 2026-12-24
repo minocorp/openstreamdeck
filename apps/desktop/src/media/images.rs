@@ -18,10 +18,10 @@ use sha2::{Digest, Sha256};
 use crate::{
     core::{
         app::for_each_button,
-        config::{Action, Button, Config, Icon},
+        config::{Action, Config, Icon},
         fs::{expand_home, is_safe_relative_path, is_url},
     },
-    media::{contrast, icons},
+    media::{contrast, face::Face, icons},
     os::Os,
 };
 
@@ -56,15 +56,15 @@ pub enum Source {
 }
 
 impl Source {
-    pub fn of(button: &Button, root: &Path) -> Option<Source> {
-        let matte = button.background_color.map_or(KEY_COLOR, |color| color.0);
-        match button.icon.as_ref()? {
+    pub fn of(face: &Face, action: Option<&Action>, root: &Path) -> Option<Source> {
+        let matte = face.background_color.map_or(KEY_COLOR, |color| color.0);
+        match face.icon.as_ref()? {
             Icon::Builtin { name } => Some(Source::Builtin {
                 name: name.clone(),
-                color: contrast::glyph_color(button.background_color.map(|color| color.0)),
+                color: contrast::glyph_color(face.background_color.map(|color| color.0)),
             }),
             Icon::Emoji { value } => Some(Source::Emoji(value.clone())),
-            Icon::AppIcon => match &button.action {
+            Icon::AppIcon => match action {
                 Some(Action::Open { target }) if !target.is_empty() && !is_url(target) => {
                     Some(Source::AppIcon { target: expand_home(target).to_string_lossy().into_owned(), matte })
                 }
@@ -324,11 +324,16 @@ mod tests {
 
     use crate::{
         core::{
-            config::{Color, MediaKey},
+            config::{Button, Color, MediaKey},
             keys::Hotkey,
         },
-        os::{AppIcon, Failure, InstalledApp, RunningApp},
+        host::i18n::Lang,
+        os::{AppIcon, Failure, InstalledApp, Platform, RunningApp},
     };
+
+    fn source_of(button: &Button, root: &Path) -> Option<Source> {
+        Source::of(&Face::of(button, Lang::En, Platform::Macos, false), button.action.as_ref(), root)
+    }
 
     struct Canvas;
 
@@ -400,7 +405,7 @@ mod tests {
     fn builtin_icons_sit_in_the_glyph_box_in_the_glyph_color() {
         let renderer = Renderer::new(Arc::new(Canvas));
         let white = renderer
-            .image(&Source::of(&button(Icon::Builtin { name: "play".into() }, None), Path::new("/")).unwrap())
+            .image(&source_of(&button(Icon::Builtin { name: "play".into() }, None), Path::new("/")).unwrap())
             .unwrap();
         let pixels = decode(&white);
         assert_eq!(pixels.dimensions(), (SIZE, SIZE));
@@ -412,7 +417,7 @@ mod tests {
         assert!(*opaque_rows.last().unwrap() < (SIZE + GLYPH) / 2);
 
         let yellow = renderer
-            .image(&Source::of(&button(Icon::Builtin { name: "play".into() }, Some(0xFFCC00)), Path::new("/")).unwrap())
+            .image(&source_of(&button(Icon::Builtin { name: "play".into() }, Some(0xFFCC00)), Path::new("/")).unwrap())
             .unwrap();
         assert_eq!(*decode(&yellow).get_pixel(SIZE / 2, SIZE / 2), image::Rgba([0, 0, 0, 255]));
         assert_ne!(white.id, yellow.id);
@@ -457,11 +462,11 @@ mod tests {
     #[test]
     fn app_icons_cover_or_center_according_to_the_os() {
         let mut open = button(Icon::AppIcon, None);
-        assert_eq!(Source::of(&open, Path::new("/")), None);
+        assert_eq!(source_of(&open, Path::new("/")), None);
         open.action = Some(Action::Open { target: "https://example.com".into() });
-        assert_eq!(Source::of(&open, Path::new("/")), None);
+        assert_eq!(source_of(&open, Path::new("/")), None);
         open.action = Some(Action::Open { target: "/Applications/Safari.app".into() });
-        let source = Source::of(&open, Path::new("/")).unwrap();
+        let source = source_of(&open, Path::new("/")).unwrap();
         assert_eq!(source, Source::AppIcon { target: "/Applications/Safari.app".into(), matte: KEY_COLOR });
 
         let image = Renderer::new(Arc::new(Canvas)).image(&source).unwrap();
@@ -474,7 +479,7 @@ mod tests {
         }
 
         open.action = Some(Action::Open { target: r"C:\Apps\Code.exe".into() });
-        let windows_icon = Renderer::new(Arc::new(Canvas)).image(&Source::of(&open, Path::new("/")).unwrap()).unwrap();
+        let windows_icon = Renderer::new(Arc::new(Canvas)).image(&source_of(&open, Path::new("/")).unwrap()).unwrap();
         assert!(!windows_icon.covers);
         assert_eq!(windows_icon.media_type, "image/png");
         let pixels = decode(&windows_icon);
@@ -488,7 +493,7 @@ mod tests {
         RgbaImage::from_pixel(100, 50, image::Rgba([0, 200, 0, 255])).save(directory.path().join("wide.png")).unwrap();
         let renderer = Renderer::new(Arc::new(Canvas));
         let picture = button(Icon::Image { path: "wide.png".into(), fill: false }, None);
-        let source = Source::of(&picture, directory.path()).unwrap();
+        let source = source_of(&picture, directory.path()).unwrap();
         assert_eq!(source, Source::File { path: directory.path().join("wide.png"), cover: None });
         let image = renderer.image(&source).unwrap();
         assert!(!image.covers);
@@ -499,7 +504,7 @@ mod tests {
         assert_eq!(pixels.get_pixel(SIZE / 2, SIZE - 10)[3], 0);
         assert!(renderer.image(&Source::File { path: directory.path().join("missing.png"), cover: None }).is_none());
         assert!(
-            Source::of(&button(Icon::Image { path: "../escape.png".into(), fill: false }, None), directory.path())
+            source_of(&button(Icon::Image { path: "../escape.png".into(), fill: false }, None), directory.path())
                 .is_none()
         );
     }
@@ -520,7 +525,7 @@ mod tests {
         let renderer = Renderer::new(Arc::new(Canvas));
 
         let source =
-            Source::of(&button(Icon::Image { path: "wide.png".into(), fill: true }, None), directory.path()).unwrap();
+            source_of(&button(Icon::Image { path: "wide.png".into(), fill: true }, None), directory.path()).unwrap();
         let image = renderer.image(&source).unwrap();
         assert!(image.covers);
         assert_eq!(image.media_type, "image/jpeg");
@@ -531,7 +536,7 @@ mod tests {
         }
 
         let clear =
-            Source::of(&button(Icon::Image { path: "clear.png".into(), fill: true }, Some(0x6E56CF)), directory.path())
+            source_of(&button(Icon::Image { path: "clear.png".into(), fill: true }, Some(0x6E56CF)), directory.path())
                 .unwrap();
         assert_eq!(clear, Source::File { path: directory.path().join("clear.png"), cover: Some(0x6E56CF) });
         assert!(near(decode(&renderer.image(&clear).unwrap()).get_pixel(SIZE / 2, SIZE / 2), [0x6E, 0x56, 0xCF]));

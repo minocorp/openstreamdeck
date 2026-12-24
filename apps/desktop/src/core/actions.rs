@@ -96,6 +96,7 @@ async fn run_inner(
             }
             execute(shell, lang, capture_output, COMMAND_TIMEOUT).await
         }
+        Some(Action::MicMute | Action::Steps { .. } | Action::Wait { .. }) => Err(lang.unsupported().to_owned()),
     }
 }
 

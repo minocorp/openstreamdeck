@@ -133,7 +133,8 @@ async fn connection(core: Arc<Core>, mut socket: WebSocket, legacy: bool) {
     };
     match admitted {
         Ok((device, issued_token)) => {
-            let welcome = proto::Welcome { desktop_name: core.desktop_name.clone(), issued_token };
+            let welcome =
+                proto::Welcome { desktop_name: core.desktop_name.clone(), issued_token, ..Default::default() };
             if socket.send(encode(Body::Welcome(welcome))).await.is_ok() {
                 session(core, socket, device.id, legacy).await;
             }

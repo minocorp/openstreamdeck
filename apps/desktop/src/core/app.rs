@@ -25,7 +25,10 @@ use crate::{
         identity::Identity,
     },
     host::i18n::Lang,
-    media::images::{self, Image, Renderer, Source},
+    media::{
+        face::Face,
+        images::{self, Image, Renderer, Source},
+    },
     net::proto::{self, hello::Credential, rejected::Reason},
     os::Os,
 };
@@ -77,6 +80,18 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct Preview {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<config::Icon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<PreviewImage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PreviewImage {
     pub id: String,
     pub covers: bool,
 }
@@ -112,6 +127,8 @@ pub enum EditorEvent {
 
 struct State {
     config: Arc<Config>,
+    /// Counts saves, so that an editor cannot overwrite one it has not seen.
+    revision: u64,
     front_app: Option<String>,
     preview_profile: Option<String>,
     generation: u64,
@@ -178,6 +195,7 @@ impl Core {
             config_write: Mutex::new(()),
             state: Mutex::new(State {
                 config: Arc::new(config),
+                revision: 1,
                 front_app: None,
                 preview_profile: None,
                 generation: 1,
@@ -199,6 +217,10 @@ impl Core {
         lock(&self.state).config.clone()
     }
 
+    pub fn revision(&self) -> u64 {
+        lock(&self.state).revision
+    }
+
     pub fn update_config(&self, mut config: Config) -> Result<Arc<Config>, ConfigError> {
         config.validate()?;
         config.normalize_hotkeys();
@@ -209,6 +231,7 @@ impl Core {
         let snapshot = {
             let mut state = lock(&self.state);
             state.config = config.clone();
+            state.revision += 1;
             state.generation += 1;
             RenderSnapshot {
                 config: state.config.clone(),
@@ -295,9 +318,12 @@ impl Core {
     pub fn previews(&self, config: &Config) -> BTreeMap<String, Preview> {
         let mut previews = BTreeMap::new();
         for_each_button(config, &mut |button| {
-            if let Some(image) = Source::of(button, &self.paths.root).and_then(|source| self.renderer.image(&source)) {
-                previews.insert(button.id.clone(), Preview { id: image.id, covers: image.covers });
-            }
+            let face = self.face(button);
+            let image = self
+                .source(&face, button)
+                .and_then(|source| self.renderer.image(&source))
+                .map(|image| PreviewImage { id: image.id, covers: image.covers });
+            previews.insert(button.id.clone(), Preview { title: face.title, icon: face.icon, image });
         });
         previews
     }
@@ -484,12 +510,13 @@ impl Core {
     }
 
     fn button(&self, button: &config::Button, images: &mut HashMap<String, Bytes>) -> proto::Button {
-        let source = Source::of(button, &self.paths.root);
+        let face = self.face(button);
+        let source = self.source(&face, button);
         let image = source.as_ref().and_then(|source| self.renderer.image(source));
         let image_fills = image.as_ref().is_some_and(|image| image.covers);
         proto::Button {
             id: button.id.clone(),
-            title: button.title.clone(),
+            title: face.title,
             image_fills,
             image_id: image
                 .map(|image| {
@@ -497,15 +524,23 @@ impl Core {
                     image.id
                 })
                 .unwrap_or_default(),
-            background_color: button.background_color.map(|color| color.0),
+            background_color: face.background_color.map(|color| color.0),
             slot: button.slot.into(),
             folder: button.folder.as_ref().map(|folder| proto::Folder { pages: self.pages(&folder.pages, images) }),
         }
     }
 
+    fn face(&self, button: &config::Button) -> Face {
+        Face::of(button, self.lang, self.os.platform(), false)
+    }
+
+    fn source(&self, face: &Face, button: &config::Button) -> Option<Source> {
+        Source::of(face, button.action.as_ref(), &self.paths.root)
+    }
+
     fn sources(&self, config: &Config) -> HashSet<Source> {
         let mut sources = HashSet::new();
-        for_each_button(config, &mut |button| sources.extend(Source::of(button, &self.paths.root)));
+        for_each_button(config, &mut |button| sources.extend(self.source(&self.face(button), button)));
         sources
     }
 }
