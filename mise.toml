@@ -143,6 +143,29 @@ description = "Build the signed release Android APK; requires ANDROID_KEYSTORE_*
 dir = "apps/android"
 run = "./gradlew :app:assembleRelease"
 
+[tasks."android:live"]
+description = "Test deck-kit against a desktop started on a throwaway folder and a free port"
+dir = "apps/android"
+run = '''
+set -eu
+cargo build --locked --example dev --manifest-path ../desktop/Cargo.toml
+data=$(mktemp -d)
+echo '{"version":1,"port":0,"default_profile_id":"p","profiles":[{"id":"p","name":"Main","pages":[{"buttons":[]}]}]}' > "$data/config.json"
+"${CARGO_TARGET_DIR:-../desktop/target}/debug/examples/dev" "$data" > "$data/log" &
+desktop=$!
+trap 'kill $desktop; wait $desktop 2>/dev/null || true; rm -rf "$data"' EXIT
+until editor=$(sed -n 's/^editor //p' "$data/log") && [ -n "$editor" ]; do
+  kill -0 $desktop
+  sleep 0.2
+done
+OPENSTREAMDECK_EDITOR=$editor ./gradlew :deck-kit:test --tests '*LiveDesktopTest' --rerun
+'''
+
+[tasks."android:bundle"]
+description = "Build the Android App Bundle for Google Play; signed like android:release"
+dir = "apps/android"
+run = "./gradlew :app:bundleRelease"
+
 [tasks."android:e2e"]
 description = "Drive the Android app on a connected device/emulator against a desktop whose editor link is in OPENSTREAMDECK_EDITOR"
 dir = "apps/android"
