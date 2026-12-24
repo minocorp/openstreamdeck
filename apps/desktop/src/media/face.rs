@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::{
     core::{
         config::{Action, Button, Color, Icon, MediaKey},
-        fs::is_url,
+        fs::{is_app_id, is_url},
         keys::Hotkey,
     },
     host::i18n::Lang,
@@ -42,6 +42,8 @@ fn describe(action: &Action, lang: Lang, platform: Platform, muted: bool) -> (St
         Action::Hotkey { keys } => (keys.parse::<Hotkey>().map_or(String::new(), |keys| keys.symbols(platform)), None),
         Action::Open { target } if target.is_empty() => (lang.open().to_owned(), builtin("arrow-square-out")),
         Action::Open { target } if is_url(target) => (site(target), builtin("globe")),
+        // An id says nothing to a person; the app's own icon does.
+        Action::Open { target } if is_app_id(target) => (lang.open().to_owned(), Some(Icon::AppIcon)),
         Action::Open { target } => {
             let path = target.trim_end_matches(['/', '\\']);
             let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -135,6 +137,11 @@ mod tests {
         assert_eq!(shown(open("mailto:someone@example.com")), expected("mailto", "globe"));
         assert_eq!(shown(open("/Applications/Safari.app")), expected("Safari", "its app"));
         assert_eq!(shown(open("C:\\Tools\\Notes.txt")), expected("Notes.txt", "file"));
+        assert_eq!(
+            shown(open("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")),
+            expected("Open", "its app")
+        );
+        assert_eq!(shown(open("shell:appsfolder\\{1AC14E77}\\notepad.exe")), expected("Open", "its app"));
         assert_eq!(shown(Action::Media { key: MediaKey::Mute }), expected("Mute", "speaker-slash"));
         assert_eq!(
             shown(Action::Shell { command: "npm run deploy -- --production\necho".into(), working_directory: None }),

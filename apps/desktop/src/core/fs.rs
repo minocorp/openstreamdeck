@@ -59,6 +59,13 @@ pub fn kept_aside(path: &Path) -> Option<String> {
         .map(|(_, name)| name)
 }
 
+/// How Windows names an installed app as something to open: this, then the application's id.
+pub const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
+
+pub fn is_app_id(target: &str) -> bool {
+    target.get(..APPS_FOLDER_PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(APPS_FOLDER_PREFIX))
+}
+
 pub fn is_url(target: &str) -> bool {
     target.contains("://") || target.starts_with("mailto:")
 }

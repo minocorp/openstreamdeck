@@ -40,7 +40,7 @@ use crate::{
     os::{Failure, InstalledApp, RunningApp},
 };
 
-pub(super) const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
+pub(super) use crate::core::fs::APPS_FOLDER_PREFIX;
 
 type FrontAppCallback = Box<dyn Fn(Option<String>) + Send>;
 static FRONT_APP_CALLBACK: Mutex<Option<FrontAppCallback>> = Mutex::new(None);

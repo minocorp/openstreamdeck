@@ -472,6 +472,12 @@ mod tests {
             assert!(near(icon.get_pixel(x, y), [0, 0, 255]), "pixel {x},{y} is {:?}", icon.get_pixel(x, y));
         }
 
+        open.action = Some(Action::Open { target: r"shell:AppsFolder\Some.App!App".into() });
+        assert_eq!(
+            source_of(&open, Path::new("/")),
+            Some(Source::AppIcon { target: r"shell:AppsFolder\Some.App!App".into(), matte: KEY_COLOR })
+        );
+
         open.action = Some(Action::Open { target: r"C:\Apps\Code.exe".into() });
         let windows_icon = Renderer::new(Arc::new(Canvas)).image(&source_of(&open, Path::new("/")).unwrap()).unwrap();
         assert!(!windows_icon.covers);
