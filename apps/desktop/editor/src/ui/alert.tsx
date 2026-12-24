@@ -23,12 +23,8 @@ function AlertTitle({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="alert-title" className={cn("font-medium group-has-[>svg]/alert:col-start-2", className)} {...props} />;
 }
 
-function AlertDescription({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="alert-description" className={cn("text-muted-foreground group-has-[>svg]/alert:col-start-2", className)} {...props} />;
-}
-
 function AlertAction({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="alert-action" className={cn("col-end-[-1] row-span-2 row-start-1 self-center", className)} {...props} />;
 }
 
-export { Alert, AlertAction, AlertDescription, AlertTitle };
+export { Alert, AlertAction, AlertTitle };
