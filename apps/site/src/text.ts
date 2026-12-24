@@ -11,7 +11,7 @@ const en = {
   hero: {
     title: ["Your phone,", "now with buttons."],
     lead: "OpenStreamDeck turns an iPhone, iPad or Android phone into a deck of keys for your Mac or PC. Press one: this page is the computer.",
-    claim: "Free, open source, no account. Elgato's Stream Deck Mobile gives six keys free; here, all of them.",
+    claim: "Free and open source. No account, and no limit on keys.",
   },
   front: {
     title: "The deck follows the app in front.",
@@ -144,7 +144,7 @@ const ko: Text = {
   hero: {
     title: ["내 폰에", "버튼이 생겼다."],
     lead: "OpenStreamDeck은 iPhone, iPad, Android 폰을 Mac과 PC의 버튼 덱으로 바꿉니다. 하나 눌러 보세요. 이 페이지가 컴퓨터입니다.",
-    claim: "계정 없는 무료 오픈 소스. Elgato의 Stream Deck Mobile은 키 6개까지만 무료지만, 여기는 전부 무료입니다.",
+    claim: "무료 오픈 소스입니다. 계정도, 키 개수 제한도 없습니다.",
   },
   front: {
     title: "앞에 온 앱을 덱이 따라갑니다.",
