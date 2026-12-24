@@ -103,13 +103,10 @@ run = [
 ]
 
 [tasks."ios:build"]
-description = "Build the iOS app and the DeckUI catalog for the simulator"
+description = "Build the iOS app for the simulator"
 dir = "apps/ios"
 depends = ["ios:generate"]
-run = [
-  "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build",
-  "xcodebuild -project OpenStreamDeck.xcodeproj -scheme DeckUICatalog -destination 'generic/platform=iOS Simulator' build",
-]
+run = "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build"
 
 [tasks."ios:archive"]
 description = "Archive the iOS app for the App Store; needs the Apple Distribution certificate and the App Store profile"
