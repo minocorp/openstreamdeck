@@ -10,7 +10,10 @@ $log = "$env:APPDATA\OpenStreamDeck\openstreamdeck.log"
 $silent = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
 
 function Invoke-Silently($program) {
-    $process = Start-Process $program -ArgumentList $silent -Wait -PassThru
+    # -Wait would also wait for the app that the installer starts.
+    $process = Start-Process $program -ArgumentList $silent -PassThru
+    $null = $process.Handle
+    if (-not $process.WaitForExit(120000)) { throw "$program did not finish" }
     if ($process.ExitCode -ne 0) { throw "$program exited with $($process.ExitCode)" }
 }
 

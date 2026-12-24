@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn starts_the_app_again_only_when_the_installer_fails() {
         let folder = tempfile::tempdir().unwrap();
-        let folder = folder.path().join("a folder & more");
+        let folder = folder.path().join("a folder 폴더");
         fs::create_dir(&folder).unwrap();
         let started = folder.join("started");
         let app = folder.join("app.cmd");
