@@ -109,10 +109,10 @@ depends = ["ios:generate"]
 run = "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build"
 
 [tasks."ios:live"]
-description = "Run DeckKit's live tests against a desktop started on a throwaway data folder"
+description = "Run DeckKit's live tests against a throwaway desktop"
 dir = "apps/ios"
 depends = ["ios:generate"]
-run = "scripts/live.sh"
+run = "../desktop/scripts/with-desktop.sh swift test --package-path DeckKit --filter LiveDesktopTests"
 
 [tasks."ios:archive"]
 description = "Archive the iOS app for the App Store; needs the Apple Distribution certificate and the App Store profile"
@@ -147,22 +147,9 @@ dir = "apps/android"
 run = "./gradlew :app:assembleRelease"
 
 [tasks."android:live"]
-description = "Test deck-kit against a desktop started on a throwaway folder and a free port"
+description = "Run deck-kit's live tests against a throwaway desktop"
 dir = "apps/android"
-run = '''
-set -eu
-cargo build --locked --example dev --manifest-path ../desktop/Cargo.toml
-data=$(mktemp -d)
-echo '{"version":1,"port":0,"default_profile_id":"p","profiles":[{"id":"p","name":"Main","pages":[{"buttons":[]}]}]}' > "$data/config.json"
-"${CARGO_TARGET_DIR:-../desktop/target}/debug/examples/dev" "$data" > "$data/log" &
-desktop=$!
-trap 'kill $desktop; wait $desktop 2>/dev/null || true; rm -rf "$data"' EXIT
-until editor=$(sed -n 's/^editor //p' "$data/log") && [ -n "$editor" ]; do
-  kill -0 $desktop
-  sleep 0.2
-done
-OPENSTREAMDECK_EDITOR=$editor ./gradlew :deck-kit:test --tests '*LiveDesktopTest' --rerun
-'''
+run = "../desktop/scripts/with-desktop.sh ./gradlew :deck-kit:test --tests '*LiveDesktopTest' --rerun"
 
 [tasks."android:bundle"]
 description = "Build the Android App Bundle for Google Play; signed like android:release"
