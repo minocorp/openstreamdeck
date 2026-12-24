@@ -24,6 +24,8 @@ cp macos/Info.plist "$app/Contents/"
   -c "Add :CFBundleShortVersionString string $version" \
   -c "Add :CFBundleVersion string $version" \
   "$app/Contents/Info.plist"
+node scripts/notices.mjs "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt" \
+  aarch64-apple-darwin x86_64-apple-darwin "Sparkle=$(mise where github:sparkle-project/Sparkle)/LICENSE"
 xcrun actool ../../assets/AppIcon.icon --compile "$app/Contents/Resources" \
   --platform macosx --target-device mac --minimum-deployment-target 13.0 --app-icon AppIcon \
   --output-partial-info-plist target/AppIcon.plist --errors --warnings > /dev/null
