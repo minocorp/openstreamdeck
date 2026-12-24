@@ -2,6 +2,8 @@
 
 Bug reports, ideas and pull requests are welcome. For a large change, please [open an issue](https://github.com/minocorp/openstreamdeck/issues) first, so that we agree on it before you spend the time. Report a security problem [in private](SECURITY.md).
 
+With a bug in the desktop app, attach `openstreamdeck.log` from `~/Library/Application Support/OpenStreamDeck` on a Mac or `%APPDATA%\OpenStreamDeck` on Windows.
+
 ## What is where
 
 - `apps/desktop`: the macOS menu bar and Windows system tray app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.

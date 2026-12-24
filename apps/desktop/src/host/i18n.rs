@@ -181,6 +181,21 @@ impl Lang {
         }
     }
 
+    pub fn update_not_installed(self, wanted: &str, current: &str) -> String {
+        match self {
+            Lang::En => format!(
+                "OpenStreamDeck {wanted} could not be installed, so this is still {current}.\n\nOpen the download page?"
+            ),
+            Lang::Ko => format!(
+                "OpenStreamDeck {wanted} 버전을 설치하지 못해 {current} 버전을 계속 사용합니다.\n\n다운로드 페이지를 열까요?"
+            ),
+        }
+    }
+
+    pub fn licenses(self) -> &'static str {
+        self.pick("Open Source Licenses", "오픈소스 라이선스")
+    }
+
     pub fn quit(self) -> &'static str {
         self.pick("Quit OpenStreamDeck", "OpenStreamDeck 종료")
     }
