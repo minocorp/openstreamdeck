@@ -756,6 +756,7 @@ export function App() {
             }}
             canPostEvents={canPostEvents}
             onRequestPermission={() => void api.requestPermission().catch((failure: unknown) => setError(describe(failure)))}
+            onExported={() => setNotice(t.exported)}
             onImport={(backup) => void importBackup(backup)}
             onError={setError}
           />

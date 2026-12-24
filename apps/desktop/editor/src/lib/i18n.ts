@@ -175,6 +175,7 @@ const en = {
   backup: "Backup",
   backupHelp: "Save all your profiles and pictures to a file, or bring them back.",
   exportBackup: "Export",
+  exported: "The backup is in your Downloads folder.",
   importBackup: "Import",
   importFailed: "That file isn’t an OpenStreamDeck backup.",
   picturesLost: (keys: number) =>
@@ -386,6 +387,7 @@ const ko: Strings = {
   backup: "프로필 백업",
   backupHelp: "모든 프로필과 그림을 파일로 저장하거나 다시 가져와요.",
   exportBackup: "내보내기",
+  exported: "백업을 다운로드 폴더에 저장했어요.",
   importBackup: "가져오기",
   importFailed: "OpenStreamDeck 백업 파일이 아니에요.",
   picturesLost: (keys) => "키 " + keys + "개의 그림을 되살리지 못했어요.",

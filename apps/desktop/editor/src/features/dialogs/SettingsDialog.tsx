@@ -17,6 +17,7 @@ export function SettingsDialog(props: {
   onOpensAtLogin: (enabled: boolean) => void;
   canPostEvents: boolean;
   onRequestPermission: () => void;
+  onExported: () => void;
   onImport: (backup: Backup) => void;
   onError: (message: string) => void;
 }) {
@@ -29,6 +30,8 @@ export function SettingsDialog(props: {
       link.download = "openstreamdeck-backup.json";
       link.click();
       URL.revokeObjectURL(url);
+      props.onExported();
+      props.onOpenChange(false);
     } catch (failure) {
       props.onError(describe(failure));
     }
