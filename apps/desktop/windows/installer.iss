@@ -42,6 +42,7 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "OpenStreamDeck.exe"; Flags: ignoreversion
+Source: "..\target\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\OpenStreamDeck"; Filename: "{app}\OpenStreamDeck.exe"
@@ -49,10 +50,6 @@ Name: "{autoprograms}\OpenStreamDeck"; Filename: "{app}\OpenStreamDeck.exe"
 [Registry]
 ; Clean up the login startup entry if the user enabled "Open at Login" before uninstalling.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "OpenStreamDeck"; Flags: uninsdeletevalue
-
-[UninstallDelete]
-; Clean up legacy WebView2 user-data folder if an earlier version created it next to the executable.
-Type: filesandordirs; Name: "{app}\OpenStreamDeck.exe.WebView2"
 
 [Run]
 Filename: "{app}\OpenStreamDeck.exe"; Description: "{cm:LaunchProgram,OpenStreamDeck}"; Flags: nowait postinstall skipifsilent

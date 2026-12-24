@@ -38,11 +38,12 @@ for (const entry of entries) {
   }
   const bytes = readFileSync(file);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const signature = sign(null, bytes, privateKey).toString("base64");
   manifest[arch] = {
     url: `${baseUrl}${basename(file)}`,
     sha256,
-    signature,
+    // The updater of 0.4.0 checks only this one, over the file alone.
+    signature: sign(null, bytes, privateKey).toString("base64"),
+    release_signature: sign(null, Buffer.from(`OpenStreamDeck ${version} ${arch} ${sha256}`), privateKey).toString("base64"),
   };
 }
 

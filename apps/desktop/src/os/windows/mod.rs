@@ -2,6 +2,7 @@ mod apps;
 mod emoji;
 mod icons;
 mod input;
+mod mic;
 mod net;
 mod system;
 
@@ -23,7 +24,7 @@ use windows::{
 
 use crate::{
     core::{app::Paths, config::MediaKey, keys::Hotkey},
-    os::{AppIcon, Failure, InstalledApp, Os, Pick, Platform, RunningApp},
+    os::{AppIcon, Failure, InstalledApp, Os, Pick, RunningApp},
 };
 
 pub use apps::FrontAppGuard;
@@ -97,7 +98,7 @@ pub(super) fn pwstr_to_string(ptr: PWSTR) -> String {
     unsafe { ptr.to_string() }.unwrap_or_default()
 }
 
-pub(super) fn to_wide(text: &str) -> Vec<u16> {
+pub(crate) fn to_wide(text: &str) -> Vec<u16> {
     OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
 }
 
@@ -133,6 +134,10 @@ impl Native {
         true
     }
 
+    pub fn watch_keyboard_layout() {}
+
+    pub fn prepare_shell() {}
+
     pub fn relaunch_after_exit() -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "relaunch is not needed on Windows"))
     }
@@ -167,10 +172,6 @@ impl Native {
 }
 
 impl Os for Native {
-    fn platform(&self) -> Platform {
-        Platform::Windows
-    }
-
     fn computer_name(&self) -> String {
         system::computer_name()
     }
@@ -189,6 +190,14 @@ impl Os for Native {
 
     fn media(&self, key: MediaKey) -> Result<(), Failure> {
         input::media(key)
+    }
+
+    fn mic_muted(&self) -> Option<bool> {
+        mic::muted()
+    }
+
+    fn set_mic_muted(&self, muted: bool) -> Result<(), Failure> {
+        mic::set_muted(muted)
     }
 
     fn shell(&self, command: &str) -> Command {

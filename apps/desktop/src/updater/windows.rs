@@ -1,7 +1,7 @@
 use std::{
-    ffi::{OsStr, c_void},
+    ffi::c_void,
     fs,
-    os::windows::ffi::OsStrExt,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -13,10 +13,6 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
-use base64::Engine;
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use windows::{
     Win32::Networking::WinHttp::{
         URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
@@ -24,10 +20,21 @@ use windows::{
         WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
         WinHttpSendRequest, WinHttpSetTimeouts,
     },
+    Win32::System::Threading::CREATE_NO_WINDOW,
     core::{PCWSTR, PWSTR, w},
 };
 
-use crate::{host::i18n::Lang, os::windows::message_box, updater::version::Version};
+use crate::{
+    host::i18n::Lang,
+    os::{
+        Native,
+        windows::{message_box, to_wide},
+    },
+    updater::{
+        manifest::{self, Artifact, Manifest},
+        version::Version,
+    },
+};
 
 const FEED_URL: &str = "https://github.com/minocorp/openstreamdeck/releases/latest/download/windows-update.json";
 /// Single source of truth: extracted at build time from `SUPublicEDKey` in `apps/desktop/macos/Info.plist`.
@@ -38,20 +45,11 @@ const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_INSTALLER_BYTES: usize = 128 * 1024 * 1024;
 const INSTALLER_PREFIX: &str = "OpenStreamDeck-";
 const INSTALLER_SUFFIX: &str = "-setup.exe";
-
-#[derive(Clone, Debug, Deserialize)]
-struct Manifest {
-    version: String,
-    x64: Option<Artifact>,
-    arm64: Option<Artifact>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Artifact {
-    url: String,
-    sha256: String,
-    signature: String,
-}
+const ARCH: &str = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+const DOWNLOAD_PAGE: &str = "https://github.com/minocorp/openstreamdeck/releases/latest";
+/// Names the version being installed, from the moment the app quits for it until the next start.
+const INSTALLING: &str = "installing-update";
+const INSTALL_LOG: &str = "update-install.log";
 
 #[derive(Clone)]
 struct Pending {
@@ -61,6 +59,7 @@ struct Pending {
 
 struct Shared {
     lang: Lang,
+    data: PathBuf,
     pending: Mutex<Option<Pending>>,
     busy: AtomicBool,
     on_update: Box<dyn Fn(Option<String>) + Send + Sync>,
@@ -75,15 +74,18 @@ impl Updater {
     /// Runs only from an installed copy (next to Inno Setup's uninstaller), so `cargo run` dev builds skip updates.
     pub fn start(
         lang: Lang,
+        data: &Path,
         on_update: impl Fn(Option<String>) + Send + Sync + 'static,
         on_install_quit: impl Fn(Option<PathBuf>) + Send + Sync + 'static,
     ) -> Option<Updater> {
         cleanup_stale_installers();
+        report_failed_install(lang, data);
         if !is_installed_build() {
             return None;
         }
         let shared = Arc::new(Shared {
             lang,
+            data: data.to_owned(),
             pending: Mutex::new(None),
             busy: AtomicBool::new(false),
             on_update: Box::new(on_update),
@@ -132,6 +134,7 @@ impl Updater {
                 }
                 let installer_path = download_and_verify(&pending)?;
                 (shared.on_update)(None);
+                fs::write(shared.data.join(INSTALLING), &pending.version).context("could not note the update")?;
                 Ok(Some(installer_path))
             })();
             match outcome {
@@ -152,12 +155,44 @@ impl Updater {
 }
 
 /// Launches a previously verified silent installer after services and the single-instance mutex have been released.
-pub fn spawn_installer(path: &Path) -> anyhow::Result<()> {
-    Command::new(path)
-        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
-        .spawn()
-        .context("could not start installer")?;
+/// Inno Setup starts the new version itself; should it fail, this version comes back.
+pub fn spawn_installer(path: &Path, data: &Path) -> anyhow::Result<()> {
+    let log = format!("/LOG={}", data.join(INSTALL_LOG).display());
+    let arguments = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", &log];
+    let app = std::env::current_exe().context("no path to this app")?;
+    or_else_start(path, &arguments, &app).spawn().context("could not start installer")?;
     Ok(())
+}
+
+/// Runs `installer`, and starts `app` if it fails. `cmd` outlives this process to do that.
+fn or_else_start(installer: &Path, arguments: &[&str], app: &Path) -> Command {
+    let arguments: String = arguments.iter().map(|argument| format!(" \"{argument}\"")).collect();
+    let mut command = Command::new("cmd.exe");
+    command
+        .raw_arg(format!(r#"/d /s /c ""%OSD_INSTALLER%"{arguments} || start "" "%OSD_APP%"""#))
+        .env("OSD_INSTALLER", installer)
+        .env("OSD_APP", app)
+        .creation_flags(CREATE_NO_WINDOW.0);
+    command
+}
+
+/// The app quits before the silent installer runs, so only the next start can say that it failed.
+fn report_failed_install(lang: Lang, data: &Path) {
+    let note = data.join(INSTALLING);
+    let Ok(wanted) = fs::read_to_string(&note) else {
+        return;
+    };
+    let _ = fs::remove_file(note);
+    let current = env!("CARGO_PKG_VERSION");
+    if Version::parse(&wanted) <= Version::parse(current) {
+        return;
+    }
+    tracing::error!("the installer of {wanted} failed; see {INSTALL_LOG}");
+    thread::spawn(move || {
+        if message_box("OpenStreamDeck", &lang.update_not_installed(&wanted, current), true, true) {
+            Native::open_url(DOWNLOAD_PAGE);
+        }
+    });
 }
 
 fn cleanup_stale_installers() {
@@ -177,9 +212,6 @@ fn cleanup_stale_installers() {
 }
 
 fn is_installed_build() -> bool {
-    if std::env::var_os("OPENSTREAMDECK_ENABLE_UPDATER").is_some() {
-        return true;
-    }
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("unins000.exe").is_file()))
@@ -214,7 +246,7 @@ fn fetch_pending() -> anyhow::Result<Option<Pending>> {
     if remote <= current {
         return Ok(None);
     }
-    let artifact = if cfg!(target_arch = "aarch64") { manifest.arm64 } else { manifest.x64 };
+    let artifact = if ARCH == "arm64" { manifest.arm64 } else { manifest.x64 };
     Ok(artifact.map(|artifact| Pending { version: manifest.version, artifact }))
 }
 
@@ -223,32 +255,10 @@ fn download_and_verify(pending: &Pending) -> anyhow::Result<PathBuf> {
         bail!("update URL must use HTTPS");
     }
     let installer = http_get(&pending.artifact.url, MAX_INSTALLER_BYTES)?;
-    verify_artifact(&installer, &pending.artifact.sha256, &pending.artifact.signature, PUBLIC_ED25519_KEY)?;
+    manifest::verify(&installer, &pending.artifact, &pending.version, ARCH, PUBLIC_ED25519_KEY)?;
     let path = temp_installer_path(&pending.version);
     fs::write(&path, &installer).context("could not write installer")?;
     Ok(path)
-}
-
-pub fn verify_artifact(
-    bytes: &[u8],
-    expected_sha256: &str,
-    signature_b64: &str,
-    public_key_b64: &str,
-) -> anyhow::Result<()> {
-    let actual_sha256 = hex::encode(Sha256::digest(bytes));
-    if !actual_sha256.eq_ignore_ascii_case(expected_sha256.trim()) {
-        bail!("installer SHA-256 mismatch");
-    }
-    let public_key = base64::engine::general_purpose::STANDARD
-        .decode(public_key_b64.trim())
-        .context("invalid embedded Ed25519 public key")?;
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(signature_b64.trim())
-        .context("invalid base64 update signature")?;
-    UnparsedPublicKey::new(&ED25519, &public_key)
-        .verify(bytes, &signature)
-        .map_err(|_| anyhow::anyhow!("installer Ed25519 signature verification failed"))?;
-    Ok(())
 }
 
 fn temp_installer_path(version: &str) -> PathBuf {
@@ -372,27 +382,34 @@ fn crack_url(url: &str) -> anyhow::Result<(String, u16, String, bool)> {
     Ok((host_str, parts.nPort, full_path, secure))
 }
 
-fn to_wide(text: &str) -> Vec<u16> {
-    OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
-    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     #[test]
-    fn verifies_ed25519_and_sha256_artifacts() {
-        let payload = b"installer binary bytes";
-        let keypair = Ed25519KeyPair::generate().unwrap();
-        let pub_b64 = base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(keypair.sign(payload).as_ref());
-        let sha256 = hex::encode(Sha256::digest(payload));
+    fn starts_the_app_again_only_when_the_installer_fails() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("a folder & more");
+        fs::create_dir(&folder).unwrap();
+        let started = folder.join("started");
+        let app = folder.join("app.cmd");
+        fs::write(&app, "@echo off\r\necho. > \"%~dp0started\"\r\nexit\r\n").unwrap();
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let appears = |limit| {
+            let since = Instant::now();
+            while !started.exists() && since.elapsed() < limit {
+                thread::sleep(Duration::from_millis(50));
+            }
+            started.exists()
+        };
 
-        verify_artifact(payload, &sha256, &sig_b64, &pub_b64).unwrap();
-        assert!(verify_artifact(b"tampered", &sha256, &sig_b64, &pub_b64).is_err());
-        assert!(verify_artifact(payload, &"0".repeat(64), &sig_b64, &pub_b64).is_err());
-        assert!(verify_artifact(payload, &sha256, "AAAA", &pub_b64).is_err());
+        assert!(or_else_start(&system.join("whoami.exe"), &[], &app).status().unwrap().success());
+        assert!(!appears(Duration::from_secs(1)));
+
+        or_else_start(&system.join("where.exe"), &["/VERYSILENT"], &app).status().unwrap();
+        assert!(appears(Duration::from_secs(20)));
     }
 
     #[test]
