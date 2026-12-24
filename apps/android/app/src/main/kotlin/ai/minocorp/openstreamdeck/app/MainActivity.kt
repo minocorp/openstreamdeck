@@ -37,7 +37,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        handleIntent(intent)
+        // A recreated activity, or one reopened from recents, carries a link that was already handled.
+        val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromHistory) handleIntent(intent)
 
         val model = app.model
         setContent {
@@ -46,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
             val showingDeck = uiState.loaded && uiState.current != null && uiState.overlay == AppOverlay.None
             val activeGrid = if (snapshot?.profile != null) snapshot!!.grid else uiState.lastGrid
-            val keepScreenOn = uiState.keepAwake && uiState.current != null
+            val keepScreenOn = uiState.keepAwake && snapshot?.isRecentlyConnected == true
 
             var reduceMotion by remember { mutableStateOf(readReduceMotion()) }
             LifecycleResumeEffect(Unit) {
@@ -85,6 +87,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        app.model.refreshLocalNetwork()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -94,7 +101,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
         handleIntent(intent)
     }
 

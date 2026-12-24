@@ -36,11 +36,17 @@ import okhttp3.tls.HeldCertificate
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -142,7 +148,7 @@ class DeckSessionTest {
         assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
         assertNotNull(session.snapshot.value.images["img_1"])
 
-        // First ShowProfile swaps images atomically and saves only referenced images to cache.
+        // A ShowProfile adds its images to those held, and only referenced ones are saved to cache.
         firstTransport.push(
             DesktopMessage(
                 show_profile = ShowProfile(
@@ -180,9 +186,11 @@ class DeckSessionTest {
         assertNotNull(session.snapshot.value.profile)
         assertTrue("img_1" in session.snapshot.value.images)
 
-        // After 1s backoff, reconnects on secondTransport; first ShowProfile swaps images cleanly.
+        // After 1s backoff, reconnects on secondTransport; a resent image replaces the held one.
         advanceTimeBy(1_000)
         runCurrent()
+        // Only images the deck still uses are kept, and the desktop is told not to send them again.
+        assertEquals(listOf("img_1"), secondTransport.sent.first().hello!!.image_ids)
         secondTransport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
         secondTransport.push(
             DesktopMessage(
@@ -347,9 +355,10 @@ class DeckSessionTest {
             )
         )
         runCurrent()
-        assertEquals(DeckSession.PressStatus.Failed("exit 3"), session.snapshot.value.statuses["b_fail"])
+        val exit3 = DeckSession.PressFailure.Reported("exit 3")
+        assertEquals(DeckSession.PressStatus.Failed(exit3), session.snapshot.value.statuses["b_fail"])
         assertEquals(
-            DeckSession.FailureNotice(buttonId = "b_fail", title = "Fail", message = "exit 3"),
+            DeckSession.FailureNotice(buttonId = "b_fail", title = "Fail", failure = exit3),
             session.snapshot.value.failureNotice,
         )
 
@@ -494,7 +503,228 @@ class DeckSessionTest {
         session.stop()
     }
 
+    @Test
+    fun aComputerThatNeverSendsTheWelcomeIsTriedAgain() = runTest {
+        val transports = mutableListOf<FakeTransport>()
+        val session = session { FakeTransport().also { transports += it } }
+
+        session.start()
+        advanceTimeBy(10_000 + 1_000)
+        runCurrent()
+
+        assertEquals(2, transports.size)
+        assertTrue(transports.first().closed)
+        session.stop()
+    }
+
+    @Test
+    fun aComputerThatNeverAnswersIsTriedAgain() = runBlocking {
+        val server = ServerSocket(0)
+        val accepted = CopyOnWriteArrayList<Socket>()
+        untilClosed {
+            while (true) accepted += server.accept()
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = DeckSession(
+                computer = testComputer.copy(port = server.localPort),
+                credential = DeckSession.Credential.Token("tok"),
+                deviceName = "Pixel",
+                scope = scope,
+            )
+            session.start()
+            eventually(15.seconds) { accepted.size >= 2 }
+            session.stop()
+        } finally {
+            scope.cancel()
+            server.close()
+            accepted.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun aPressCutOffByALostConnectionIsNotConfirmed() = runTest {
+        val transport = FakeTransport()
+        val session = connected(transport)
+
+        session.press("b_slow")
+        runCurrent()
+        transport.failIncoming()
+        runCurrent()
+
+        val unconfirmed = DeckSession.PressStatus.Failed(DeckSession.PressFailure.Unconfirmed)
+        assertEquals(unconfirmed, session.snapshot.value.statuses["b_slow"])
+        assertEquals(DeckSession.PressFailure.Unconfirmed, session.snapshot.value.failureNotice?.failure)
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertNull(session.snapshot.value.statuses["b_slow"])
+        session.stop()
+    }
+
+    @Test
+    fun aPressIsForgottenWhenTheAppClosesTheConnection() = runTest {
+        val session = connected(FakeTransport())
+
+        session.press("b_slow")
+        runCurrent()
+        session.stop()
+        runCurrent()
+
+        assertEquals(emptyMap<String, DeckSession.PressStatus>(), session.snapshot.value.statuses)
+        assertNull(session.snapshot.value.failureNotice)
+    }
+
+    @Test
+    fun switchingNetworksReconnects() = runTest {
+        val networks = MutableSharedFlow<NetworkAvailability>(replay = 1)
+        val transports = mutableListOf<FakeTransport>()
+        val session = session(NetworkMonitor { networks }) { FakeTransport().also { transports += it } }
+
+        networks.emit(NetworkAvailability.Satisfied("wifi-1"))
+        session.start()
+        runCurrent()
+        transports.last().push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        networks.emit(NetworkAvailability.Satisfied("wifi-2"))
+        runCurrent()
+
+        assertTrue(transports.first().closed)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(2, transports.size)
+        session.stop()
+    }
+
+    @Test
+    fun saysWhenTheComputerStaysOutOfReachAndHoldsTheScreenOnlyForAWhile() = runTest {
+        val transports = mutableListOf<FakeTransport>()
+        var reachable = false
+        val session = session {
+            if (!reachable) throw ConnectionError.Unreachable()
+            FakeTransport().also { transports += it }
+        }
+
+        session.start()
+        advanceTimeBy(14_900)
+        runCurrent()
+        assertFalse(session.snapshot.value.isOutOfReach)
+        assertFalse(session.snapshot.value.isRecentlyConnected)
+        advanceTimeBy(200)
+        runCurrent()
+        assertTrue(session.snapshot.value.isOutOfReach)
+
+        reachable = true
+        session.retry()
+        runCurrent()
+        transports.last().push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        runCurrent()
+        assertFalse(session.snapshot.value.isOutOfReach)
+        assertTrue(session.snapshot.value.isRecentlyConnected)
+
+        reachable = false
+        transports.last().failIncoming()
+        advanceTimeBy(15_100)
+        runCurrent()
+        assertTrue(session.snapshot.value.isOutOfReach)
+        assertTrue(session.snapshot.value.isRecentlyConnected)
+        advanceTimeBy(3 * 60_000)
+        runCurrent()
+        assertFalse(session.snapshot.value.isRecentlyConnected)
+        session.stop()
+    }
+
+    @Test
+    fun reconnectsWhereTheWelcomeSaysTheDesktopIs() = runTest {
+        val targets = mutableListOf<Computer>()
+        val transports = mutableListOf<FakeTransport>()
+        val session = DeckSession(
+            computer = testComputer,
+            credential = DeckSession.Credential.Token("tok"),
+            deviceName = "Pixel",
+            scope = backgroundScope,
+            transportFactory = { target ->
+                targets += target
+                FakeTransport().also { transports += it }
+            },
+        )
+
+        session.start()
+        runCurrent()
+        transports.last().push(
+            DesktopMessage(welcome = Welcome(desktop_name = "Studio", hosts = listOf("192.168.1.7"), port = 4000)),
+        )
+        transports.last().failIncoming()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(listOf("192.168.1.7"), targets.last().hosts)
+        assertEquals(4000, targets.last().port)
+
+        // A desktop that does not say keeps the addresses the phone has.
+        transports.last().push(DesktopMessage(welcome = Welcome(desktop_name = "Studio")))
+        transports.last().failIncoming()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(listOf("192.168.1.7"), targets.last().hosts)
+        assertEquals(4000, targets.last().port)
+        session.stop()
+    }
+
     // --- Real TLS + WebSocket integration tests ---
+
+    @Test
+    fun noticesADeadConnectionWithinSecondsButNotARunningPress() = runBlocking {
+        val heldCert = HeldCertificate.Builder()
+            .commonName("openstreamdeck.local")
+            .addSubjectAlternativeName("openstreamdeck.local")
+            .build()
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(heldCert.certificate.encoded)
+        val server = MockWebServer()
+        server.useHttps(HandshakeCertificates.Builder().heldCertificate(heldCert).build().sslSocketFactory())
+        server.enqueue(
+            MockResponse.Builder()
+                .addHeader("Sec-WebSocket-Protocol", DeckConnection.SUBPROTOCOL)
+                .webSocketUpgrade(object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        webSocket.send(
+                            DesktopMessage.ADAPTER.encodeByteString(
+                                DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")),
+                            ),
+                        )
+                    }
+                })
+                .build(),
+        )
+        server.start()
+        val relay = Relay(server.port)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = DeckSession(
+                computer = testComputer.copy(port = relay.port, fingerprint = fingerprint),
+                credential = DeckSession.Credential.Token("tok"),
+                deviceName = "Pixel Test",
+                scope = scope,
+            )
+            session.start()
+            eventually(10.seconds) { session.snapshot.value.state == DeckSession.State.Connected }
+            session.press("b_slow")
+
+            delay(8.seconds)
+            assertEquals(DeckSession.State.Connected, session.snapshot.value.state)
+            assertEquals(DeckSession.PressStatus.Running, session.snapshot.value.statuses["b_slow"])
+
+            relay.silence()
+            eventually(8.seconds) {
+                session.snapshot.value.statuses["b_slow"] ==
+                    DeckSession.PressStatus.Failed(DeckSession.PressFailure.Unconfirmed)
+            }
+            session.stop()
+        } finally {
+            scope.cancel()
+            relay.close()
+            server.close()
+        }
+    }
 
     @Test
     fun detectsIncompatibleSubprotocolOverTls() = runBlocking {
@@ -631,6 +861,68 @@ class DeckSessionTest {
         }
     }
 
+    /** Passes bytes to the server until [silence], after which the connection stays open and says nothing. */
+    private class Relay(private val target: Int) {
+        private val server = ServerSocket(0)
+        private val sockets = CopyOnWriteArrayList<Socket>()
+
+        @Volatile
+        private var silent = false
+        val port: Int = server.localPort
+
+        init {
+            untilClosed {
+                while (true) {
+                    val phone = server.accept()
+                    val desktop = Socket("127.0.0.1", target)
+                    sockets += listOf(phone, desktop)
+                    pump(phone, desktop)
+                    pump(desktop, phone)
+                }
+            }
+        }
+
+        private fun pump(from: Socket, to: Socket) = untilClosed {
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = from.getInputStream().read(buffer)
+                if (count < 0) break
+                if (!silent) to.getOutputStream().write(buffer, 0, count)
+            }
+        }
+
+        fun silence() {
+            silent = true
+        }
+
+        fun close() {
+            server.close()
+            sockets.forEach { it.close() }
+        }
+    }
+
+    private fun TestScope.session(
+        networkMonitor: NetworkMonitor = NetworkMonitor.AlwaysOnline,
+        transport: () -> DeckTransport,
+    ) = DeckSession(
+        computer = testComputer,
+        credential = DeckSession.Credential.Token("tok"),
+        deviceName = "Pixel",
+        scope = backgroundScope,
+        networkMonitor = networkMonitor,
+        transportFactory = { transport() },
+    )
+
+    private fun TestScope.connected(transport: FakeTransport): DeckSession {
+        val session = session { transport }
+        session.start()
+        runCurrent()
+        transport.push(DesktopMessage(welcome = Welcome(desktop_name = "Studio PC")))
+        transport.push(DesktopMessage(show_profile = ShowProfile(profile = sampleProfile("Main"))))
+        runCurrent()
+        return session
+    }
+
     private fun sampleProfile(title: String): Profile = Profile(
         id = "p_main",
         name = "Main",
@@ -660,6 +952,16 @@ class DeckSessionTest {
         while (!condition()) {
             assertTrue("Timed out waiting for condition", System.nanoTime() < deadline)
             delay(20.milliseconds)
+        }
+    }
+}
+
+/** Runs [block] on a thread of its own, until closing its socket ends it. */
+private fun untilClosed(block: () -> Unit) {
+    thread(isDaemon = true) {
+        try {
+            block()
+        } catch (_: IOException) {
         }
     }
 }

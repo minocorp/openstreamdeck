@@ -1,8 +1,8 @@
 name: Android Release
 
 # An android-v* tag publishes a signed release APK on GitHub Releases (without replacing releases/latest,
-# which the Mac Sparkle appcast relies on). Running it by hand from main is a dry run that keeps the APK
-# as a workflow artifact.
+# which the Mac Sparkle appcast relies on) and keeps the app bundle for Google Play as a workflow artifact.
+# Running it by hand from main is a dry run that keeps both as workflow artifacts.
 on:
   push:
     tags: ["android-v*"]
@@ -53,15 +53,23 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
           echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
 
-      - name: build and sign the release APK
+      - name: build and sign the release APK and app bundle
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mise run android:release
+          mise run android:bundle
           cp apps/android/app/build/outputs/apk/release/app-release.apk "$APK"
           (cd "$RUNNER_TEMP" && sha256sum "OpenStreamDeck-$VERSION.apk" > "OpenStreamDeck-$VERSION.apk.sha256")
+
+      - name: keep the app bundle for Google Play
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenStreamDeck-android-${{ env.VERSION }}-play
+          path: apps/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
 
       - name: keep the dry run
         if: env.PUBLISH != 'true'

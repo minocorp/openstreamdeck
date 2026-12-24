@@ -14,19 +14,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okio.ByteString
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -37,7 +39,7 @@ import kotlin.time.TimeSource
  * and per-button press status feedback.
  */
 class DeckSession internal constructor(
-    val computer: Computer,
+    computer: Computer,
     credential: Credential,
     private val deviceName: String,
     private val scope: CoroutineScope,
@@ -47,7 +49,7 @@ class DeckSession internal constructor(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     initialSnapshot: ShowProfile? = null,
     private val transportFactory: suspend (Computer) -> DeckTransport,
-    private val onWelcome: (Welcome) -> Unit = {},
+    private val onWelcome: (Computer, Welcome) -> Unit = { _, _ -> },
 ) {
     constructor(
         computer: Computer,
@@ -60,7 +62,7 @@ class DeckSession internal constructor(
         baseClient: OkHttpClient = DeckConnection.defaultClient,
         timeSource: TimeSource = TimeSource.Monotonic,
         initialSnapshot: ShowProfile? = null,
-        onWelcome: (Welcome) -> Unit = {},
+        onWelcome: (Computer, Welcome) -> Unit = { _, _ -> },
     ) : this(
         computer = computer,
         credential = credential,
@@ -104,13 +106,20 @@ class DeckSession internal constructor(
     sealed interface PressStatus {
         data object Running : PressStatus
         data object Succeeded : PressStatus
-        data class Failed(val message: String?) : PressStatus
+        data class Failed(val failure: PressFailure) : PressStatus
+    }
+
+    sealed interface PressFailure {
+        data class Reported(val message: String?) : PressFailure
+
+        /** The connection was lost before the result came, so the action may or may not have run. */
+        data object Unconfirmed : PressFailure
     }
 
     data class FailureNotice(
         val buttonId: String,
         val title: String,
-        val message: String?,
+        val failure: PressFailure,
     )
 
     data class Level(
@@ -142,6 +151,8 @@ class DeckSession internal constructor(
         val failedDisplay: Duration = 4.seconds,
         val announcementDisplay: Duration = 2.seconds,
         val offlineRetryDelay: Duration = 5.seconds,
+        val outOfReachDelay: Duration = 15.seconds,
+        val screenHold: Duration = 3.minutes,
         val backoffBaseSeconds: Int = 1,
         val backoffMaxSeconds: Int = 5,
     ) {
@@ -159,6 +170,10 @@ class DeckSession internal constructor(
         val folderPath: List<String> = emptyList(),
         val announcedProfile: String? = null,
         val failureNotice: FailureNotice? = null,
+        /** The computer has not been reached for a while, though the session keeps trying. */
+        val isOutOfReach: Boolean = false,
+        /** Connected now, or lost the connection only a few minutes ago. */
+        val isRecentlyConnected: Boolean = false,
     ) {
         val levels: List<Level> = buildLevels(profile, folderPath)
 
@@ -185,6 +200,11 @@ class DeckSession internal constructor(
         val startedAt: TimeMark,
     )
 
+    /** Carries the name and addresses the desktop last greeted with. */
+    @Volatile
+    var computer: Computer = computer
+        private set
+
     private val lock = Any()
     private val wakeupSignal = Channel<Unit>(Channel.CONFLATED)
 
@@ -206,7 +226,7 @@ class DeckSession internal constructor(
     private var credential: Credential = credential
     @Volatile
     private var isNetworkAvailable: Boolean = true
-    private var awaitingFirstProfile: Boolean = false
+    private var networkKey: String? = null
 
     private var runner: Job? = null
     private var monitorJob: Job? = null
@@ -220,6 +240,8 @@ class DeckSession internal constructor(
     private val timers = HashMap<String, Job>()
     private var announcementJob: Job? = null
     private var failureNoticeJob: Job? = null
+    private var outOfReachJob: Job? = null
+    private var screenHoldJob: Job? = null
 
     fun start() {
         synchronized(lock) {
@@ -227,6 +249,7 @@ class DeckSession internal constructor(
             val initialState = if (isNetworkAvailable) State.Connecting else State.Offline
             _snapshot.update { it.copy(state = initialState) }
             startNetworkMonitorLocked()
+            startOutOfReachCountdownLocked()
             runner = scope.launch { run() }
         }
     }
@@ -246,6 +269,7 @@ class DeckSession internal constructor(
             jobsToCancel += clearPressesLocked()
         }
         jobsToCancel.forEach { it.cancel() }
+        resetReach()
         wakeBackoff()
         _snapshot.update {
             it.copy(
@@ -344,6 +368,14 @@ class DeckSession internal constructor(
     private fun handleNetworkChange(availability: NetworkAvailability, changed: Boolean) {
         isNetworkAvailable = availability.isSatisfied
         if (!changed) return
+        if (availability is NetworkAvailability.Satisfied) {
+            val switched = networkKey != null && networkKey != availability.networkKey
+            networkKey = availability.networkKey
+            // A socket opened on the previous network is not to be trusted: connect again at once.
+            if (switched && _snapshot.value.state == State.Connected) {
+                synchronized(lock) { connection?.close() }
+            }
+        }
         if (!availability.isSatisfied) {
             _snapshot.update { current ->
                 if (current.state == State.Connecting || current.state == State.Reconnecting) {
@@ -354,12 +386,12 @@ class DeckSession internal constructor(
             }
             return
         }
-        _snapshot.update { current ->
-            if (current.state == State.Offline) {
-                current.copy(state = if (current.profile == null) State.Connecting else State.Reconnecting)
-            } else {
-                current
+        if (_snapshot.value.state == State.Offline) {
+            _snapshot.update {
+                it.copy(state = if (it.profile == null) State.Connecting else State.Reconnecting)
             }
+            resetReach()
+            synchronized(lock) { startOutOfReachCountdownLocked() }
         }
         wakeBackoff()
     }
@@ -383,6 +415,7 @@ class DeckSession internal constructor(
                 end(failure)
                 return
             } catch (_: Throwable) {
+                currentCoroutineContext().ensureActive()
                 if (credential is Credential.PairingCode) {
                     end(Failure.Unreachable)
                     return
@@ -390,7 +423,13 @@ class DeckSession internal constructor(
             }
 
             tearDownConnection()
-            clearPresses()
+            if (_snapshot.value.state == State.Connected) {
+                failPendingPresses()
+                synchronized(lock) {
+                    startOutOfReachCountdownLocked()
+                    startScreenReleaseLocked()
+                }
+            }
             _snapshot.update { current ->
                 when {
                     !isNetworkAvailable -> current.copy(state = State.Offline)
@@ -441,18 +480,18 @@ class DeckSession internal constructor(
             connection = opened
         }
         try {
+            dropUnusedImages()
             opened.send(PhoneMessage(hello = buildHello()))
             val welcome = receiveWelcome(opened)
             if (welcome.issued_token.isNotEmpty()) {
                 credential = Credential.Token(welcome.issued_token)
             }
-            synchronized(lock) {
-                awaitingFirstProfile = true
-                startSendLoopLocked(opened)
-            }
-            _snapshot.update { it.copy(state = State.Connected) }
+            adopt(welcome)
+            synchronized(lock) { startSendLoopLocked(opened) }
+            resetReach()
+            _snapshot.update { it.copy(state = State.Connected, isRecentlyConnected = true) }
             onReset()
-            onWelcome(welcome)
+            onWelcome(computer, welcome)
 
             while (true) {
                 handle(opened.receive())
@@ -500,23 +539,43 @@ class DeckSession internal constructor(
         return job
     }
 
-    private fun buildHello(): Hello = when (val cred = credential) {
-        is Credential.Token -> Hello(device_name = deviceName, token = cred.value)
-        is Credential.PairingCode -> Hello(device_name = deviceName, pairing_code = cred.value)
+    private fun buildHello(): Hello {
+        val held = _snapshot.value.images.keys.toList()
+        return when (val cred = credential) {
+            is Credential.Token -> Hello(device_name = deviceName, token = cred.value, image_ids = held)
+            is Credential.PairingCode -> Hello(device_name = deviceName, pairing_code = cred.value, image_ids = held)
+        }
     }
 
-    private suspend fun receiveWelcome(transport: DeckTransport): Welcome =
-        withTimeout(timings.welcomeTimeout) {
-            val message = transport.receive()
-            when {
-                message.welcome != null -> message.welcome
-                message.rejected != null -> {
-                    if (credential is Credential.PairingCode) throw Failure.PairingCodeInvalid
-                    throw Failure.TokenInvalid
-                }
-                else -> throw ConnectionError.UnexpectedMessage()
-            }
+    /** Only between connections: a desktop counts on the phone keeping every image it sent or was told about. */
+    private fun dropUnusedImages() {
+        _snapshot.update { current ->
+            val used = referencedImageIds(current.profile?.pages.orEmpty())
+            current.copy(images = current.images.filterKeys { it in used })
         }
+    }
+
+    private suspend fun receiveWelcome(transport: DeckTransport): Welcome {
+        val message = withTimeoutOrNull(timings.welcomeTimeout) { transport.receive() }
+            ?: throw ConnectionError.Unreachable()
+        return when {
+            message.welcome != null -> message.welcome
+            message.rejected != null -> {
+                if (credential is Credential.PairingCode) throw Failure.PairingCodeInvalid
+                throw Failure.TokenInvalid
+            }
+            else -> throw ConnectionError.UnexpectedMessage()
+        }
+    }
+
+    private fun adopt(welcome: Welcome) {
+        val named = computer.copy(name = welcome.desktop_name)
+        computer = if (welcome.hosts.isNotEmpty() && welcome.port in 1..65535) {
+            named.copy(hosts = welcome.hosts, port = welcome.port)
+        } else {
+            named
+        }
+    }
 
     private fun handle(message: DesktopMessage) {
         message.show_profile?.let { show(it) }
@@ -527,19 +586,10 @@ class DeckSession internal constructor(
         val incomingProfile = message.profile ?: return
         val previousId = _snapshot.value.profile?.id
         val nextGrid = Grid.from(message.grid)
-        val isFirstForConnection = synchronized(lock) {
-            val first = awaitingFirstProfile
-            awaitingFirstProfile = false
-            first
-        }
 
         var mergedImagesForCache: Map<String, ByteString> = emptyMap()
         _snapshot.update { current ->
-            val nextImages = when {
-                isFirstForConnection -> message.images
-                message.images.isEmpty() -> current.images
-                else -> current.images + message.images
-            }
+            val nextImages = current.images + message.images
             mergedImagesForCache = nextImages
             val tentative = current.copy(
                 profile = incomingProfile,
@@ -598,46 +648,58 @@ class DeckSession internal constructor(
     }
 
     private fun complete(result: PressResult) {
-        val buttonId: String
-        val status: PressStatus?
-        val errorMessage: String?
-        val previousTimer: Job?
-
-        synchronized(lock) {
+        val press = synchronized(lock) {
             val press = pending.remove(result.press_id) ?: return
             if (latest[press.buttonId] != result.press_id) return
-            buttonId = press.buttonId
+            press
+        }
+        val status = when {
+            !result.ok -> PressStatus.Failed(PressFailure.Reported(result.error_message.ifEmpty { null }))
+            press.startedAt.elapsedNow() > timings.slowPress -> PressStatus.Succeeded
+            else -> null
+        }
+        settle(press.buttonId, status)
+    }
+
+    private fun failPendingPresses() {
+        val lost = synchronized(lock) {
+            val lost = pending.filter { (pressId, press) -> latest[press.buttonId] == pressId }
+                .toSortedMap()
+                .values
+                .map { it.buttonId }
+            pending.clear()
+            lost
+        }
+        lost.forEach { settle(it, PressStatus.Failed(PressFailure.Unconfirmed)) }
+    }
+
+    /** Ends the latest press of a button, showing its outcome for a moment. */
+    private fun settle(buttonId: String, status: PressStatus?) {
+        val previousTimer = synchronized(lock) {
             latest.remove(buttonId)
-            previousTimer = timers.remove(buttonId)
-            errorMessage = result.error_message.ifEmpty { null }
-            status = when {
-                !result.ok -> PressStatus.Failed(errorMessage)
-                press.startedAt.elapsedNow() > timings.slowPress -> PressStatus.Succeeded
-                else -> null
-            }
+            val previous = timers.remove(buttonId)
             if (status != null) {
-                val clearDelay = if (result.ok) timings.succeededDisplay else timings.failedDisplay
+                val clearDelay = if (status is PressStatus.Failed) timings.failedDisplay else timings.succeededDisplay
                 timers[buttonId] = scope.launch {
                     delay(clearDelay)
                     _snapshot.update { it.copy(statuses = it.statuses - buttonId) }
                 }
             }
+            previous
         }
-
         previousTimer?.cancel()
         _snapshot.update { current ->
             val updated = if (status == null) current.statuses - buttonId else current.statuses + (buttonId to status)
             current.copy(statuses = updated)
         }
-
-        if (!result.ok) {
-            showFailureNotice(buttonId = buttonId, message = errorMessage)
+        if (status is PressStatus.Failed) {
+            showFailureNotice(buttonId, status.failure)
         }
     }
 
-    private fun showFailureNotice(buttonId: String, message: String?) {
+    private fun showFailureNotice(buttonId: String, failure: PressFailure) {
         val title = buttonTitle(buttonId).orEmpty()
-        val notice = FailureNotice(buttonId = buttonId, title = title, message = message)
+        val notice = FailureNotice(buttonId = buttonId, title = title, failure = failure)
         val previousJob = synchronized(lock) {
             val old = failureNoticeJob
             failureNoticeJob = scope.launch {
@@ -684,10 +746,37 @@ class DeckSession internal constructor(
     private fun end(failure: Failure) {
         tearDownConnection()
         clearPresses()
+        resetReach()
         if (failure == Failure.TokenInvalid && snapshotStore !== DeckSnapshotStore.None) {
             scope.launch { snapshotStore.remove(computer.id) }
         }
         _snapshot.update { it.copy(state = State.Failed(failure)) }
+    }
+
+    private fun startOutOfReachCountdownLocked() {
+        if (outOfReachJob != null) return
+        outOfReachJob = scope.launch {
+            delay(timings.outOfReachDelay)
+            _snapshot.update { it.copy(isOutOfReach = true) }
+        }
+    }
+
+    private fun startScreenReleaseLocked() {
+        screenHoldJob = scope.launch {
+            delay(timings.screenHold)
+            _snapshot.update { it.copy(isRecentlyConnected = false) }
+        }
+    }
+
+    private fun resetReach() {
+        val jobs = synchronized(lock) {
+            val jobs = listOfNotNull(outOfReachJob, screenHoldJob)
+            outOfReachJob = null
+            screenHoldJob = null
+            jobs
+        }
+        jobs.forEach { it.cancel() }
+        _snapshot.update { it.copy(isOutOfReach = false, isRecentlyConnected = false) }
     }
 
     private fun clearPresses() {

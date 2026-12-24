@@ -2,11 +2,8 @@ package ai.minocorp.openstreamdeck.app
 
 import ai.minocorp.openstreamdeck.ui.DeckSpacing
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.compose.CameraXViewfinder
@@ -126,13 +123,7 @@ fun QrScanner(
                         message = stringResource(R.string.camera_access_description),
                     )
                     OutlinedButton(
-                        onClick = {
-                            val intent = Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null),
-                            )
-                            context.startActivity(intent)
-                        },
+                        onClick = context::openAppSettings,
                         shape = CircleShape,
                     ) {
                         Text(stringResource(R.string.open_settings))

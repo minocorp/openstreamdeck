@@ -1,7 +1,9 @@
 package ai.minocorp.openstreamdeck.app
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +18,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assume.assumeNotNull
 import org.junit.Rule
+import org.junit.rules.ExternalResource
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.URI
@@ -27,7 +30,20 @@ import java.net.URI
 @RunWith(AndroidJUnit4::class)
 class DeckFlowTest {
 
-    @get:Rule
+    // The app does not connect without it, and Android 17 only asks a person.
+    @get:Rule(order = 0)
+    val localNetwork = object : ExternalResource() {
+        override fun before() {
+            if (Build.VERSION.SDK_INT < 37) return
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.uiAutomation.grantRuntimePermission(
+                instrumentation.targetContext.packageName,
+                Manifest.permission.ACCESS_LOCAL_NETWORK,
+            )
+        }
+    }
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
@@ -47,8 +63,10 @@ class DeckFlowTest {
             )
         }
 
+        // The deck shows while the pairing screen is still fading out over it, taking its taps.
         composeRule.waitUntil(15_000) {
-            composeRule.onAllNodesWithText("Quick").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Quick").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithText("Add Computer").fetchSemanticsNodes().isEmpty()
         }
 
         composeRule.onNodeWithText("Fail").performClick()
@@ -120,7 +138,8 @@ private class E2eEditorClient(private val base: String, private val key: String)
               ]}]}
             ]}
         """.trimIndent()
-        request("PUT", "api/config", config)
+        val revision = requireNotNull(Regex("\"revision\"\\s*:\\s*(\\d+)").find(stateJson)?.groupValues?.get(1))
+        request("PUT", "api/config", config, ifMatch = "\"$revision\"")
     }
 
     fun pairingUrl(): String {
@@ -136,12 +155,13 @@ private class E2eEditorClient(private val base: String, private val key: String)
         request("DELETE", "api/devices/${newest.groupValues[1]}")
     }
 
-    private fun request(method: String, path: String, body: String? = null): String {
+    private fun request(method: String, path: String, body: String? = null, ifMatch: String? = null): String {
         val reqBody = body?.toRequestBody("application/json".toMediaType())
             ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
         val req = Request.Builder()
             .url("$base/$path")
             .header("x-editor-key", key)
+            .apply { if (ifMatch != null) header("If-Match", ifMatch) }
             .method(method, reqBody)
             .build()
         http.newCall(req).execute().use { response ->
