@@ -146,7 +146,6 @@ final class DeckConnection: DeckTransport, Sendable {
             websocket.setAdditionalHeaders([("Host", hostHeader)])
         }
         let parameters = NWParameters(tls: tls)
-        parameters.includePeerToPeer = true
         parameters.defaultProtocolStack.applicationProtocols.insert(websocket, at: 0)
         return parameters
     }

@@ -1,16 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Button": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "버튼"
-          }
-        }
-      }
-    },
     "Closes folder": {
       "localizations": {
         "ko": {

@@ -21,7 +21,7 @@ struct LiveDesktopTests {
         #expect(buttons[2].backgroundColor == 0xE9152D)
 
         session.press("b_fail")
-        try await eventually { session.statuses["b_fail"] == .failed("broken") }
+        try await eventually { session.statuses["b_fail"] == .failed(.reported("broken")) }
 
         session.press("b_slow")
         try await eventually { session.statuses["b_slow"] == .running }
@@ -99,6 +99,7 @@ struct Editor: Sendable {
         struct State: Decodable {
             struct Config: Decodable { let port: Int? }
             let config: Config
+            let revision: Int
         }
         let state = try JSONDecoder().decode(State.self, from: try await request("GET", "api/state"))
         let port = state.config.port.map { "\"port\": \($0)," } ?? ""
@@ -112,7 +113,7 @@ struct Editor: Sendable {
           ]}]}}
         ]}]}]}
         """
-        _ = try await request("PUT", "api/config", body: Data(config.utf8))
+        _ = try await request("PUT", "api/config", body: Data(config.utf8), headers: ["if-match": "\"\(state.revision)\""])
     }
 
     func pairingURL() async throws -> URL {
@@ -128,10 +129,11 @@ struct Editor: Sendable {
         }
     }
 
-    private func request(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
+    private func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> Data {
         var request = URLRequest(url: base.appending(path: path))
         request.httpMethod = method
         request.setValue(key, forHTTPHeaderField: "x-editor-key")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "content-type")
