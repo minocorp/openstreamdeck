@@ -1,6 +1,8 @@
 mod common;
 
-use std::{net::TcpListener, path::Path, sync::Arc, time::Duration};
+#[cfg(unix)]
+use std::path::Path;
+use std::{net::TcpListener, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use openstreamdeck::{
@@ -109,6 +111,7 @@ struct Desktop {
     core: Arc<Core>,
     recorder: Arc<common::Recorder>,
     port: u16,
+    #[cfg_attr(not(unix), allow(dead_code))]
     directory: tempfile::TempDir,
 }
 
@@ -398,6 +401,7 @@ fn shell(command: String) -> Action {
     Action::Shell { command, working_directory: None }
 }
 
+#[cfg(unix)]
 async fn appears(path: &Path) {
     timeout(Duration::from_secs(10), async {
         while !path.exists() {
