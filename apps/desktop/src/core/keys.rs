@@ -52,6 +52,12 @@ pub enum Error {
     Key(String),
 }
 
+/// A lowercase letter a keyboard of the Latin alphabet may have, such as ö or ß. Whether the layout in use has it is for
+/// the system to say.
+fn is_latin_letter(c: char) -> bool {
+    c.is_lowercase() && matches!(c, 'a'..='z' | 'ß'..='ɏ' | 'ḁ'..='ỿ')
+}
+
 const NAMED: [(&str, Key); 14] = [
     ("left", Key::Left),
     ("up", Key::Up),
@@ -75,7 +81,7 @@ impl FromStr for Key {
     fn from_str(name: &str) -> Result<Self, Error> {
         let mut chars = name.chars();
         if let (Some(c), None) = (chars.next(), chars.next())
-            && (c.is_ascii_lowercase() || c.is_ascii_digit() || SYMBOLS.contains(c))
+            && (is_latin_letter(c) || c.is_ascii_digit() || SYMBOLS.contains(c))
         {
             return Ok(Key::Char(c));
         }
@@ -125,7 +131,8 @@ impl Hotkey {
 impl Key {
     fn label(self, platform: Platform) -> String {
         let (mac, windows) = match self {
-            Key::Char(c) => return c.to_ascii_uppercase().to_string(),
+            // ß has no single capital and is printed as it is on the key.
+            Key::Char(c) => return if c == 'ß' { c.into() } else { c.to_uppercase().collect() },
             Key::F(n) => return format!("F{n}"),
             Key::Left => ("←", "Left"),
             Key::Up => ("↑", "Up"),
@@ -150,7 +157,7 @@ impl FromStr for Hotkey {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self, Error> {
-        let text = text.trim().to_ascii_lowercase();
+        let text = text.trim().to_lowercase();
         let mut parts: Vec<&str> = text.split('+').collect();
         let key = parts.pop().filter(|k| !k.is_empty()).ok_or(Error::Empty)?.parse()?;
         let mut modifiers = Modifiers::default();
@@ -214,6 +221,20 @@ mod tests {
         }
         for (name, _) in NAMED {
             assert_eq!(name.parse::<Key>().unwrap().to_string(), name);
+        }
+    }
+
+    #[test]
+    fn takes_the_letters_of_other_latin_layouts() {
+        for (name, label) in [("ö", "Ö"), ("é", "É"), ("ß", "ß"), ("ñ", "Ñ"), ("ø", "Ø")] {
+            let hotkey = parse(&format!("ctrl+{name}")).unwrap();
+            assert_eq!(hotkey.to_string(), format!("ctrl+{name}"));
+            assert_eq!(hotkey.symbols(Platform::Macos), format!("⌃{label}"));
+            assert_eq!(hotkey.symbols(Platform::Windows), format!("Ctrl+{label}"));
+        }
+        assert_eq!(parse("ctrl+Ö"), parse("ctrl+ö"));
+        for name in ["ㅁ", "한", "ф", "α", "÷"] {
+            assert!(name.parse::<Key>().is_err(), "{name}");
         }
     }
 
