@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import type { Config } from "@/generated/Config";
-import { fileName, makeOpenKey } from "@/lib/apps";
+import { makeOpenKey, useInstalledApps } from "@/lib/apps";
 import type { Change } from "@/lib/document";
-import { addButton, firstSlot, insertCopy, updateButton, type Place } from "@/lib/model";
+import { withAction } from "@/lib/face";
+import { firstSlot, insertCopies, updateButton, type Place } from "@/lib/model";
 
 declare global {
   interface Window {
@@ -19,6 +20,7 @@ export function useNativeDrop(options: {
   select: (id: string | null) => void;
 }) {
   const { config, place, safePage, change, select } = options;
+  const installed = useInstalledApps();
 
   useEffect(() => {
     window.__osdNativeDrop = ({ paths, x, y }) => {
@@ -33,15 +35,8 @@ export function useNativeDrop(options: {
       if (keyEl && paths.length === 1) {
         const keyId = keyEl.getAttribute("data-key");
         if (keyId) {
-          const init = makeOpenKey(firstPath, fileName(firstPath));
-          change((base) =>
-            updateButton(base, keyId, (current) => ({
-              ...current,
-              title: current.title || init.title,
-              action: init.action,
-              icon: current.icon ?? init.icon,
-            })),
-          );
+          const { action } = makeOpenKey(firstPath);
+          change((base) => updateButton(base, keyId, (current) => withAction(current, action, installed)));
           select(keyId);
           return;
         }
@@ -51,32 +46,13 @@ export function useNativeDrop(options: {
       const parsed = cellAttr?.split(":").map(Number);
       const startPage = parsed && Number.isFinite(parsed[0]) ? parsed[0]! : safePage;
       const startSlot = parsed && Number.isFinite(parsed[1]) ? parsed[1]! : firstSlot(place);
-
-      let lastId = "";
-      change((base) => {
-        let next = base;
-        for (let i = 0; i < paths.length; i++) {
-          const path = paths[i];
-          if (!path) continue;
-          const init = makeOpenKey(path, fileName(path));
-          const direct = i === 0 ? addButton(next, place, { page: startPage, slot: startSlot }, init) : null;
-          if (direct) {
-            next = direct.config;
-            lastId = direct.id;
-          } else {
-            const fallback = insertCopy(next, place, { id: "", slot: 0, ...init }, { page: startPage, slot: startSlot });
-            if (fallback) {
-              next = fallback.config;
-              lastId = fallback.id;
-            }
-          }
-        }
-        return next;
-      });
-      if (lastId) select(lastId);
+      const keys = paths.filter(Boolean).map((path) => ({ id: "", slot: 0, ...makeOpenKey(path) }));
+      const made = change((base) => insertCopies(base, place, keys, { page: startPage, slot: startSlot }));
+      const last = made?.ids.at(-1);
+      if (last) select(last);
     };
     return () => {
       delete window.__osdNativeDrop;
     };
-  }, [config, place, safePage, change, select]);
+  }, [config, place, safePage, change, select, installed]);
 }

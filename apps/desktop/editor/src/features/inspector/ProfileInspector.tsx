@@ -18,13 +18,8 @@ export function ProfileInspector(props: {
   const { profile, change } = props;
 
   const duplicate = () => {
-    let made = "";
-    change((base) => {
-      const copy = duplicateProfile(base, profile.id, t.profileCopy(profile.name || t.newProfile));
-      made = copy?.id ?? "";
-      return copy?.config ?? null;
-    });
-    if (made) props.onSelectProfile(made);
+    const copy = change((base) => duplicateProfile(base, profile.id, t.profileCopy(profile.name || t.newProfile)));
+    if (copy) props.onSelectProfile(copy.id);
   };
 
   return (
@@ -35,6 +30,7 @@ export function ProfileInspector(props: {
         </span>
         <div className="min-w-0 flex-1">
           <TitleField
+            className="truncate"
             aria-label={t.profileName}
             placeholder={t.newProfile}
             value={profile.name}

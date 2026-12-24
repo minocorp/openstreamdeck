@@ -12,7 +12,7 @@ export function InspectorHeader({ children, className }: { children: ReactNode; 
 }
 
 export function InspectorBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3.5 pt-2.5 pb-4", className)}>{children}</div>;
+  return <div className={cn("flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto *:shrink-0 px-3.5 pt-2.5 pb-4", className)}>{children}</div>;
 }
 
 export function TitleField({ className, ...props }: ComponentProps<typeof Input>) {

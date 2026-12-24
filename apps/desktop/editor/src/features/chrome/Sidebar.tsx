@@ -11,6 +11,7 @@ import type { Platform } from "@/generated/Platform";
 import type { Profile } from "@/generated/Profile";
 import { useInstalledApps } from "@/lib/apps";
 import type { Change } from "@/lib/document";
+import type { Draggable } from "@/lib/dnd";
 import { t } from "@/lib/i18n";
 import { duplicateProfile, removeProfile, updateProfile } from "@/lib/model";
 import { shortcutBadge } from "@/lib/platform";
@@ -127,7 +128,7 @@ export function Sidebar(props: {
           {visibleProfiles.length === 0 ? (
             <Hint className="px-2 py-3 text-xs">{t.noProfilesMatch}</Hint>
           ) : (
-            <ul className="grid gap-0.5 pb-3">
+            <ul className="grid grid-cols-1 gap-0.5 pb-3">
               {visibleProfiles.map(({ profile, index }) => (
                 <ProfileRow
                   key={profile.id}
@@ -155,13 +156,8 @@ export function Sidebar(props: {
               <ContextMenuItem onClick={() => setRenaming(menu.id)}>{t.rename}</ContextMenuItem>
               <ContextMenuItem
                 onClick={() => {
-                  let made = "";
-                  change((base) => {
-                    const copy = duplicateProfile(base, menu.id, t.profileCopy(menu.name || t.newProfile));
-                    made = copy?.id ?? "";
-                    return copy?.config ?? null;
-                  });
-                  if (made) props.onProfile(made);
+                  const copy = change((base) => duplicateProfile(base, menu.id, t.profileCopy(menu.name || t.newProfile)));
+                  if (copy) props.onProfile(copy.id);
                 }}
               >
                 {t.duplicate}
@@ -255,12 +251,13 @@ function ProfileRow(props: {
   const committed = useRef(false);
   const drag = useDraggable({
     id: "drag-profile:" + profile.id,
-    data: { dragKind: "profile", profileId: profile.id, index, name: profile.name || t.newProfile },
+    data: { dragKind: "profile", profileId: profile.id, index, name: profile.name || t.newProfile } satisfies Draggable,
+    attributes: { roleDescription: t.movable },
     disabled: props.renaming,
   });
   const drop = useDroppable({
     id: "drop-profile:" + profile.id,
-    data: { dropKind: "profile", profileId: profile.id, index },
+    data: { dropKind: "profile", profileId: profile.id, index, label: profile.name || t.newProfile },
   });
 
   useEffect(() => {

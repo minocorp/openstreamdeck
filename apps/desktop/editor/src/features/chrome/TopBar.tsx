@@ -3,16 +3,13 @@ import {
   ArrowCounterClockwiseIcon,
   BroadcastIcon,
   CaretRightIcon,
-  MoonIcon,
   PlusIcon,
   SidebarSimpleIcon,
-  SunIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { cn } from "cn";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { GridMenu } from "@/features/deck/GridMenu";
-import type { ThemeChoice } from "@/features/dialogs/SettingsDialog";
 import { AppIcon } from "@/features/pickers/AppIcon";
 import type { Grid } from "@/generated/Grid";
 import type { Platform } from "@/generated/Platform";
@@ -43,14 +40,12 @@ export function TopBar(props: {
   saving: boolean;
   canUndo: boolean;
   canRedo: boolean;
-  theme: ThemeChoice;
   change: Change;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onToggleMirror: () => void;
   onUndo: () => void;
   onRedo: () => void;
-  onCycleTheme: () => void;
   onTrail: (depth: number) => void;
   onGrid: (grid: Grid) => number;
 }) {
@@ -140,7 +135,7 @@ export function TopBar(props: {
           )}
         </nav>
 
-        {profile && (
+        {profile && props.trail.length === 1 && (
           <AutoSwitchControl
             apps={apps}
             known={known}
@@ -157,7 +152,7 @@ export function TopBar(props: {
         )}
       </div>
 
-      {/* Right: Live Mirror + Grid + Undo/Redo + Theme + Inspector Toggle */}
+      {/* Right: Live Mirror + Grid + Undo/Redo + Inspector Toggle */}
       <div className="flex shrink-0 items-center gap-1">
         <Button
           variant="ghost"
@@ -194,10 +189,6 @@ export function TopBar(props: {
           onClick={props.onRedo}
         >
           <ArrowClockwiseIcon />
-        </Button>
-
-        <Button variant="ghost" size="icon-sm" aria-label={t.appearance} title={t.appearance} onClick={props.onCycleTheme}>
-          {props.theme === "dark" ? <SunIcon /> : <MoonIcon />}
         </Button>
 
         <Button

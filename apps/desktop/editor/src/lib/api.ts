@@ -14,6 +14,7 @@ import type { RunOutcome } from "@/generated/RunOutcome";
 import type { RunningApp } from "@/generated/RunningApp";
 import type { SettingsUpdate } from "@/generated/SettingsUpdate";
 import type { Uploaded } from "@/generated/Uploaded";
+import type { Backup } from "@/lib/backup";
 import { t } from "@/lib/i18n";
 import { detectPlatform } from "@/lib/platform";
 
@@ -54,9 +55,8 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: BodyInit, type?: string): Promise<T> {
-  const headers: Record<string, string> = { "x-editor-key": launch.key ?? "" };
-  if (type) headers["content-type"] = type;
+async function call<T>(method: string, path: string, body?: BodyInit, extra?: Record<string, string>): Promise<T> {
+  const headers: Record<string, string> = { "x-editor-key": launch.key ?? "", ...extra };
   let response: Response;
   try {
     response = await fetch(`/api${path}`, { method, body: body ?? null, headers });
@@ -79,11 +79,13 @@ export function describe(error: unknown): string {
   return error.message;
 }
 
-const json = "application/json";
+const json = { "content-type": "application/json" };
 
 export const api = {
   state: () => call<EditorState>("GET", "/state"),
-  save: (config: Config) => call<EditorState>("PUT", "/config", JSON.stringify(config), json),
+  save: (config: Config, revision: number) =>
+    call<EditorState>("PUT", "/config", JSON.stringify(config), { ...json, "if-match": `"${revision}"` }),
+  backup: () => call<Backup>("GET", "/backup"),
   icons: () => call<Record<string, string>>("GET", "/icons"),
   devices: () => call<DeviceInfo[]>("GET", "/devices"),
   removeDevice: (id: string) => call<void>("DELETE", `/devices/${encodeURIComponent(id)}`),
@@ -98,7 +100,7 @@ export const api = {
   requestPermission: () => call<void>("POST", "/permission"),
   checkForUpdates: () => call<void>("POST", "/update"),
   shortcuts: () => call<string[]>("GET", "/shortcuts"),
-  upload: (file: Blob) => call<Uploaded>("POST", "/images", file, "application/octet-stream"),
+  upload: (file: Blob) => call<Uploaded>("POST", "/images", file, { "content-type": "application/octet-stream" }),
 };
 
 export function parseSseEvents(buffer: string): { events: EditorEvent[]; remainder: string } {

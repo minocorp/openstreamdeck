@@ -1,23 +1,12 @@
-import {
-  ArrowSquareOutIcon,
-  CameraIcon,
-  FolderIcon,
-  GlobeIcon,
-  KeyboardIcon,
-  LightningIcon,
-  LockIcon,
-  PlayIcon,
-  PlusIcon,
-  SpeakerSlashIcon,
-  TerminalWindowIcon,
-  TextTIcon,
-} from "@phosphor-icons/react";
+import { CameraIcon, GlobeIcon, LockIcon, MicrophoneIcon, PlusIcon, SpeakerSlashIcon } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
+import { ACTION_ICONS, offeredKinds } from "@/features/inspector/actionIcons";
 import { Hint, Inspector, InspectorBody, InspectorHeader, Section } from "@/features/inspector/Inspector";
 import { AppIcon } from "@/features/pickers/AppIcon";
 import type { Platform } from "@/generated/Platform";
+import { emptyAction, type ActionKind } from "@/lib/actions";
 import { api } from "@/lib/api";
-import { fileName, makeAppKey, makeOpenKey, useInstalledApps } from "@/lib/apps";
+import { makeAppKey, makeOpenKey, useInstalledApps } from "@/lib/apps";
 import { t } from "@/lib/i18n";
 import type { NewButton } from "@/lib/model";
 import { Input } from "@/ui/input";
@@ -39,48 +28,29 @@ export function ActionPicker({
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
 
-  const pick = (kind: "target" | "folder"): Choice => async () => {
-    const { path } = await api.pick(kind);
-    return path ? { key: makeOpenKey(path, kind === "folder" ? fileName(path) : "") } : null;
-  };
-
-  const actions: { id: string; label: string; icon: typeof KeyboardIcon; choice: Choice }[] = useMemo(() => {
-    const base: { id: string; label: string; icon: typeof KeyboardIcon; choice: Choice }[] = [
-      { id: "hotkey", label: t.actionCards.hotkey, icon: KeyboardIcon, choice: { key: { title: "" }, pending: "hotkey" } },
-      { id: "open", label: t.actionCards.open, icon: ArrowSquareOutIcon, choice: pick("target") },
-      {
-        id: "media",
-        label: t.actionCards.media,
-        icon: PlayIcon,
-        choice: { key: { title: t.media.play_pause, action: { type: "media", key: "play_pause" }, icon: { type: "builtin", name: "play" } } },
-      },
-      {
-        id: "shell",
-        label: t.actionCards.shell,
-        icon: TerminalWindowIcon,
-        choice: { key: { title: "", action: { type: "shell", command: "" }, icon: { type: "builtin", name: "terminal-window" } } },
-      },
-      { id: "text", label: t.actionCards.text, icon: TextTIcon, choice: { key: { title: "", action: { type: "text", text: "" } } } },
-      { id: "folder", label: t.actionCards.folder, icon: FolderIcon, choice: { key: { title: t.actions.folder, folder: { pages: [{ buttons: [] }] } } } },
+  const actions: { id: string; label: string; icon: typeof CameraIcon; choice: Choice }[] = useMemo(() => {
+    const open: Choice = async () => {
+      const { path } = await api.pick("target");
+      return path ? { key: makeOpenKey(path) } : null;
+    };
+    const choose = (kind: ActionKind | "folder"): Choice => {
+      if (kind === "hotkey") return { key: { title: "" }, pending: "hotkey" };
+      if (kind === "open") return open;
+      if (kind === "folder") return { key: { title: "", folder: { pages: [{ buttons: [] }] } } };
+      return { key: { title: "", action: emptyAction(kind) } };
+    };
+    return [
+      ...[...offeredKinds(platform), "steps" as const, "folder" as const].map((kind) => ({
+        id: kind,
+        label: t.actions[kind],
+        icon: ACTION_ICONS[kind],
+        choice: choose(kind),
+      })),
+      { id: "web", label: t.webPage, icon: GlobeIcon, choice: { key: { title: "", action: emptyAction("open") }, pending: "url" as const } },
     ];
-    if (platform === "macos") {
-      base.push({
-        id: "shortcut",
-        label: t.actionCards.macos_shortcut,
-        icon: LightningIcon,
-        choice: { key: { title: "", action: { type: "macos_shortcut", name: "" }, icon: { type: "builtin", name: "lightning" } } },
-      });
-    }
-    base.push({
-      id: "web",
-      label: t.actionCards.web,
-      icon: GlobeIcon,
-      choice: { key: { title: "", action: { type: "open", target: "" }, icon: { type: "builtin", name: "globe" } }, pending: "url" },
-    });
-    return base;
   }, [platform]);
 
-  const recipes: { id: string; label: string; icon: typeof CameraIcon; choice: Choice }[] = useMemo(
+  const recipes: { id: string; label: string; note?: string; icon: typeof CameraIcon; choice: Choice }[] = useMemo(
     () => [
       {
         id: "screenshot",
@@ -96,17 +66,17 @@ export function ActionPicker({
         },
       },
       {
+        id: "mic",
+        label: t.actions.mic_mute,
+        note: t.micNote,
+        icon: MicrophoneIcon,
+        choice: { key: { title: "", action: { type: "mic_mute" } } },
+      },
+      {
         id: "mute",
         label: t.recipeMute,
         icon: SpeakerSlashIcon,
-        choice: {
-          key: {
-            title: t.recipeMute,
-            action: { type: "media", key: "mute" },
-            icon: { type: "builtin", name: "speaker-slash" },
-            background_color: "#C35047",
-          },
-        },
+        choice: { key: { title: "", action: { type: "media", key: "mute" }, background_color: "#C35047" } },
       },
       {
         id: "lock",
@@ -180,11 +150,11 @@ export function ActionPicker({
                   <button
                     key={item.id}
                     type="button"
-                    className="flex h-9 cursor-default items-center gap-2 rounded-lg border bg-field px-2.5 text-left text-sm font-medium text-foreground shadow-control transition-colors outline-none hover:border-input-hover hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                    className="flex min-h-9 cursor-default items-center gap-2 rounded-lg border py-1 bg-field px-2.5 text-left text-sm font-medium text-foreground shadow-control transition-colors outline-none hover:border-input-hover hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
                     onClick={() => onChoose(item.choice)}
                   >
                     <Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 truncate">{item.label}</span>
+                    <span className="min-w-0 leading-tight">{item.label}</span>
                   </button>
                 );
               })}
@@ -201,11 +171,14 @@ export function ActionPicker({
                   <button
                     key={item.id}
                     type="button"
-                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-md px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                    className="flex min-h-8 w-full cursor-default items-center gap-2.5 rounded-md px-2 py-1 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
                     onClick={() => onChoose(item.choice)}
                   >
                     <Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 truncate">{item.label}</span>
+                    <span className="grid min-w-0">
+                      <span className="truncate">{item.label}</span>
+                      {item.note && <span className="text-xs text-faint">{item.note}</span>}
+                    </span>
                   </button>
                 );
               })}

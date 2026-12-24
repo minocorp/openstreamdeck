@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Config } from "@/generated/Config";
+import type { EditorState } from "@/generated/EditorState";
 import type { Platform } from "@/generated/Platform";
 import type { Preview } from "@/generated/Preview";
 import { api, ApiError, describe, launch } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { detectPlatform } from "@/lib/platform";
 
-export const HISTORY_LIMIT = 200;
+const HISTORY_LIMIT = 200;
 export const MERGE_WINDOW = 1500;
 
-export type Change = (update: (config: Config) => Config | null, merge?: string) => void;
+// Returns what the update made, or null when it changed nothing.
+export type Change = <R extends Config | { config: Config }>(update: (config: Config) => R | null, merge?: string) => R | null;
 export type Step = { before: Config; after: Config } | null;
 
 export function shouldMergeEdit(last: { key: string; at: number } | null, merge: string | undefined, now: number): boolean {
@@ -29,7 +32,9 @@ export function useDocument() {
   const [saveFailed, setSaveFailed] = useState<boolean>(false);
   const [historyCounts, setHistoryCounts] = useState<{ past: number; future: number }>({ past: 0, future: 0 });
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
+  const revision = useRef(0);
   const current = useRef<Config | null>(null);
   const lastSaved = useRef<Config | null>(null);
   const past = useRef<Config[]>([]);
@@ -41,22 +46,28 @@ export function useDocument() {
     setHistoryCounts({ past: past.current.length, future: future.current.length });
   }, []);
 
+  const adopt = useCallback((state: EditorState) => {
+    revision.current = state.revision;
+    current.current = state.config;
+    lastSaved.current = state.config;
+    setConfig(state.config);
+    setPreviews(state.previews);
+    setPlatform(state.platform);
+    setActiveProfileId(state.active_profile_id);
+    setCanPostEvents(state.can_post_events);
+    setOpensAtLogin(state.opens_at_login);
+    setNativeWindow(state.native_window || launch.native);
+    setAvailableUpdate(state.available_update);
+    setSaveFailed(false);
+  }, []);
+
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
     api.state().then(
       (state) => {
-        current.current = state.config;
-        lastSaved.current = state.config;
-        setConfig(state.config);
-        setPreviews(state.previews);
-        setPlatform(state.platform);
-        setActiveProfileId(state.active_profile_id);
-        setCanPostEvents(state.can_post_events);
-        setOpensAtLogin(state.opens_at_login);
-        setNativeWindow(state.native_window || launch.native);
-        setAvailableUpdate(state.available_update);
-        setSaveFailed(false);
+        adopt(state);
+        if (state.recovered_from) setNotice(t.recovered(state.recovered_from));
         setLoading(false);
       },
       (failure: unknown) => {
@@ -64,45 +75,67 @@ export function useDocument() {
         setLoading(false);
       },
     );
-  }, []);
+  }, [adopt]);
 
   useEffect(() => {
     reload();
   }, [reload]);
 
-  const save = useCallback(async (nextConfig: Config) => {
-    const pending = queue.current;
-    pending.next = nextConfig;
-    if (pending.busy) return;
-    pending.busy = true;
-    setSaving(true);
-    while (pending.next) {
-      const next = pending.next;
-      pending.next = null;
-      try {
-        const saved = await api.save(next);
-        lastSaved.current = saved.config;
-        if (!pending.next) {
-          setPreviews(saved.previews);
-          setActiveProfileId(saved.active_profile_id);
-        }
-        setSaveFailed(false);
-        setError(null);
-      } catch (failure) {
-        setError(describe(failure));
-        // On 422 validation rejection, roll back client state to the last accepted server snapshot so UI never diverges.
-        if (failure instanceof ApiError && failure.status === 422 && lastSaved.current && !pending.next) {
-          current.current = lastSaved.current;
-          setConfig(lastSaved.current);
+  const save = useCallback(
+    async (nextConfig: Config) => {
+      const pending = queue.current;
+      pending.next = nextConfig;
+      if (pending.busy) return;
+      pending.busy = true;
+      setSaving(true);
+      while (pending.next) {
+        const next = pending.next;
+        pending.next = null;
+        try {
+          const saved = await api.save(next, revision.current);
+          revision.current = saved.revision;
+          lastSaved.current = saved.config;
+          if (!pending.next) {
+            setPreviews(saved.previews);
+            setActiveProfileId(saved.active_profile_id);
+          }
           setSaveFailed(false);
-        } else {
-          setSaveFailed(true);
+          setError(null);
+        } catch (failure) {
+          const status = failure instanceof ApiError ? failure.status : 0;
+          if (status === 409) {
+            // Someone else saved first. Their deck wins: ours, and the history that led to it, are built on an old one.
+            try {
+              adopt(await api.state());
+              pending.next = null;
+              past.current = [];
+              future.current = [];
+              lastMerge.current = null;
+              syncHistory();
+              setError(null);
+              setNotice(t.changedElsewhere);
+            } catch (reloading) {
+              setError(describe(reloading));
+              setSaveFailed(true);
+            }
+            continue;
+          }
+          setError(describe(failure));
+          // On 422 validation rejection, roll back client state to the last accepted server snapshot so UI never diverges.
+          if (status === 422 && lastSaved.current && !pending.next) {
+            current.current = lastSaved.current;
+            setConfig(lastSaved.current);
+            setSaveFailed(false);
+          } else {
+            setSaveFailed(true);
+          }
         }
       }
-    }
-    pending.busy = false;
-    setSaving(false);
-  }, []);
+      pending.busy = false;
+      setSaving(false);
+    },
+    [adopt, syncHistory],
+  );
 
   const retrySave = useCallback(() => {
     if (current.current) {
@@ -121,12 +154,13 @@ export function useDocument() {
     [save],
   );
 
-  const change: Change = useCallback(
-    (update, merge) => {
+  const change = useCallback(
+    <R extends Config | { config: Config }>(update: (config: Config) => R | null, merge?: string): R | null => {
       const base = current.current;
-      if (!base) return;
-      const next = update(base);
-      if (!next || next === base) return;
+      if (!base) return null;
+      const made = update(base);
+      const next: Config | null = made && ("config" in made ? made.config : (made as Config));
+      if (!next || next === base) return null;
       const now = Date.now();
       if (!shouldMergeEdit(lastMerge.current, merge, now)) {
         past.current = [...past.current.slice(-HISTORY_LIMIT + 1), base];
@@ -135,6 +169,7 @@ export function useDocument() {
       lastMerge.current = merge === undefined ? null : { key: merge, at: now };
       syncHistory();
       apply(next);
+      return made;
     },
     [apply, syncHistory],
   );
@@ -160,6 +195,7 @@ export function useDocument() {
   return {
     config,
     previews,
+    setPreviews,
     platform,
     activeProfileId,
     setActiveProfileId,
@@ -177,6 +213,8 @@ export function useDocument() {
     canRedo: historyCounts.future > 0,
     error,
     setError,
+    notice,
+    setNotice,
     change,
     undo,
     redo,

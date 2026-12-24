@@ -26,6 +26,11 @@ function detail(button: Button, platform: Platform): string {
       return action.name;
     case "shell":
       return clip(action.command, 48);
+    case "steps":
+      return t.stepCount(action.steps.length);
+    case "wait":
+      return t.seconds(action.milliseconds / 1000);
+    case "mic_mute":
     case undefined:
       return "";
   }

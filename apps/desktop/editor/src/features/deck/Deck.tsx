@@ -8,6 +8,8 @@ import type { Grid } from "@/generated/Grid";
 import type { Page } from "@/generated/Page";
 import type { Platform } from "@/generated/Platform";
 import type { Preview } from "@/generated/Preview";
+import type { Draggable } from "@/lib/dnd";
+import { keyName } from "@/lib/face";
 import { t } from "@/lib/i18n";
 import { buttonAt, cellCount, type Cell, type Target } from "@/lib/model";
 import { shortcutBadge } from "@/lib/platform";
@@ -34,10 +36,10 @@ type Props = {
   onPageChange: (page: number) => void;
   onOpen: (id: string) => void;
   onBack: () => void;
-  onRemove: (id: string) => void;
-  onDuplicate: (id: string) => void;
-  onCopy: (id: string, cut: boolean) => void;
-  onPaste: () => void;
+  onRemove: (ids: string[]) => void;
+  onDuplicate: (ids: string[]) => void;
+  onCopy: (ids: string[], cut: boolean) => void;
+  onPaste: (cell: Cell | undefined) => void;
   onRun: (id: string) => void;
   onAddPage: () => void;
   onRemovePage: (page: number) => void;
@@ -52,28 +54,33 @@ function padWidth(grid: Grid): string {
   return `min(100%, ${Math.min(grid.columns * 130 + 32, 820)}px, max(220px, calc((100vh - 180px) * ${grid.columns} / ${grid.rows} + 32px)))`;
 }
 
-// Mirrors iOS 0.3.0 DeckGridMetrics.spacing: tightens subtly for dense grids.
+// Mirrors iOS 0.3.0 DeckGridMetrics.spacing: tightens subtly for dense grids, and with a narrow pad.
 function gridGap(grid: Grid): string {
   const dense = Math.max(grid.columns, grid.rows);
-  if (dense >= 7) return "gap-2";
-  if (dense >= 6) return "gap-2.5";
-  return "gap-3";
+  if (dense >= 7) return "gap-[min(8px,1.6cqw)]";
+  if (dense >= 6) return "gap-[min(10px,2cqw)]";
+  return "gap-[min(12px,2.4cqw)]";
 }
 
 export function Deck(props: Props) {
   const { pages, grid, previews, statuses, platform, selectedIds, selectedEmpty, draggingKey } = props;
   const [menuKey, setMenuKey] = useState<Button | null>(null);
+  const [menuCell, setMenuCell] = useState<Cell | undefined>(undefined);
 
   const safePage = Math.min(props.activePage, Math.max(0, pages.length - 1));
   const page = pages[safePage] ?? { buttons: [] };
   const selectedSet = new Set(selectedIds);
 
   const find = (id: string) => pages.flatMap((current) => current.buttons).find((button) => button.id === id) ?? null;
+  // The menu of a selected key speaks for the whole selection.
+  const menuIds = menuKey ? (selectedSet.has(menuKey.id) ? selectedIds : [menuKey.id]) : [];
+  const empty = pages.every((current) => current.buttons.length === 0);
+  const cellAt = (slot: number) => ({ row: Math.floor(slot / grid.columns) + 1, column: (slot % grid.columns) + 1 });
 
   return (
     <section
       data-deck=""
-      className="flex min-h-full w-full flex-col items-center justify-center px-5 pb-6 @[540px]/canvas:px-8"
+      className="flex min-h-full w-full flex-col items-center justify-center px-3 pb-6 @[540px]/canvas:px-8"
       onClick={(event) => {
         const clicked = event.target as Element;
         if (event.currentTarget.contains(clicked) && !clicked.closest("button")) props.onSelect(null);
@@ -84,30 +91,35 @@ export function Deck(props: Props) {
           <ContextMenuTrigger
             className="flex w-full flex-col items-center gap-4"
             onContextMenuCapture={(event) => {
-              const id = (event.target as Element).closest("[data-key]")?.getAttribute("data-key");
+              const target = event.target as Element;
+              const id = target.closest("[data-key]")?.getAttribute("data-key");
               const found = id ? find(id) : null;
+              const slot = target.closest("[data-empty-slot]")?.getAttribute("data-empty-slot");
               setMenuKey(found);
+              setMenuCell(slot ? { page: safePage, slot: Number(slot) } : undefined);
               if (found && !selectedSet.has(found.id)) props.onSelect(found.id);
             }}
           >
             {/* Pure-Black OLED Hardware Deck Pad */}
             <div
               role="region"
-              className="w-full rounded-deck bg-deck p-4 text-deck-foreground shadow-deck [color-scheme:dark]"
+              className="@container w-full rounded-deck bg-deck text-deck-foreground shadow-deck [color-scheme:dark]"
               style={{ width: padWidth(grid) }}
               aria-label={t.page(safePage + 1)}
             >
-              <div className={cn("grid", gridGap(grid))} style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
+              <div className={cn("grid p-[min(16px,3.5cqw)]", gridGap(grid))} style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
                 {Array.from({ length: cellCount(grid) }, (_, slot) => {
                   if (slot === 0 && props.inFolder) {
                     return <BackKey key="back" page={safePage} onBack={props.onBack} />;
                   }
                   const button = buttonAt(page, slot);
+                  const { row, column } = cellAt(slot);
                   return button ? (
                     <KeySlot
                       key={button.id}
                       button={button}
                       cell={{ page: safePage, slot }}
+                      place={t.cell(row, column)}
                       preview={previews[button.id]}
                       previews={previews}
                       status={statuses[button.id]}
@@ -121,6 +133,9 @@ export function Deck(props: Props) {
                     <EmptySlot
                       key={"empty-" + safePage + "-" + slot}
                       cell={{ page: safePage, slot }}
+                      label={t.emptyCell(row, column)}
+                      place={t.cell(row, column)}
+                      inviting={empty}
                       selected={selectedEmpty?.page === safePage && selectedEmpty?.slot === slot}
                       onSelect={props.onSelectEmpty}
                     />
@@ -128,6 +143,8 @@ export function Deck(props: Props) {
                 })}
               </div>
             </div>
+
+            {empty && <p className="text-sm text-muted-foreground">{t.firstKey}</p>}
 
             {/* Scalable Anchored Page Strip (scrolls cleanly at 10+ pages, "+" pinned right) */}
             <div className="inline-flex max-w-[min(100%,360px)] items-center gap-0.5 rounded-full border bg-toolbar/90 p-1 shadow-control select-none">
@@ -163,41 +180,44 @@ export function Deck(props: Props) {
           <ContextMenuContent>
             {menuKey ? (
               <>
-                {menuKey.folder ? (
-                  <ContextMenuItem onClick={() => props.onOpen(menuKey.id)}>
-                    {t.openFolder}
-                    <ContextMenuShortcut>{shortcutBadge(platform, "open")}</ContextMenuShortcut>
-                  </ContextMenuItem>
-                ) : (
-                  menuKey.action && (
-                    <ContextMenuItem onClick={() => props.onRun(menuKey.id)}>
-                      {t.run}
-                      <ContextMenuShortcut>{shortcutBadge(platform, "run")}</ContextMenuShortcut>
-                    </ContextMenuItem>
-                  )
-                )}
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => props.onCopy(menuKey.id, true)}>
+                {menuIds.length === 1 &&
+                  (menuKey.folder || menuKey.action) && (
+                    <>
+                      {menuKey.folder ? (
+                        <ContextMenuItem onClick={() => props.onOpen(menuKey.id)}>
+                          {t.openFolder}
+                          <ContextMenuShortcut>{shortcutBadge(platform, "open")}</ContextMenuShortcut>
+                        </ContextMenuItem>
+                      ) : (
+                        <ContextMenuItem onClick={() => props.onRun(menuKey.id)}>
+                          {t.run}
+                          <ContextMenuShortcut>{shortcutBadge(platform, "run")}</ContextMenuShortcut>
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuSeparator />
+                    </>
+                  )}
+                <ContextMenuItem onClick={() => props.onCopy(menuIds, true)}>
                   {t.cut}
                   <ContextMenuShortcut>{shortcutBadge(platform, "cut")}</ContextMenuShortcut>
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => props.onCopy(menuKey.id, false)}>
+                <ContextMenuItem onClick={() => props.onCopy(menuIds, false)}>
                   {t.copy}
                   <ContextMenuShortcut>{shortcutBadge(platform, "copy")}</ContextMenuShortcut>
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => props.onDuplicate(menuKey.id)}>
+                <ContextMenuItem onClick={() => props.onDuplicate(menuIds)}>
                   {t.duplicate}
                   <ContextMenuShortcut>{shortcutBadge(platform, "duplicate")}</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => props.onRemove(menuKey.id)}>
-                  {t.deleteKey}
+                <ContextMenuItem onClick={() => props.onRemove(menuIds)}>
+                  {menuIds.length > 1 ? t.deleteSelected(menuIds.length) : t.deleteKey}
                   <ContextMenuShortcut>{shortcutBadge(platform, "delete")}</ContextMenuShortcut>
                 </ContextMenuItem>
               </>
             ) : (
               <>
-                <ContextMenuItem disabled={!props.canPaste} onClick={props.onPaste}>
+                <ContextMenuItem disabled={!props.canPaste} onClick={() => props.onPaste(menuCell)}>
                   {t.paste}
                   <ContextMenuShortcut>{shortcutBadge(platform, "paste")}</ContextMenuShortcut>
                 </ContextMenuItem>
@@ -222,7 +242,7 @@ function PagePill(props: {
 }) {
   const drop = useDroppable({
     id: "drop-page:" + props.index,
-    data: { dropKind: "page", page: props.index },
+    data: { dropKind: "page", page: props.index, label: t.page(props.index + 1) },
   });
   const over = drop.isOver && props.draggingKey && !props.active;
 
@@ -266,6 +286,7 @@ function PagePill(props: {
 function KeySlot(props: {
   button: Button;
   cell: Cell;
+  place: string;
   preview: Preview | undefined;
   previews: Record<string, Preview>;
   status: KeyStatus | undefined;
@@ -277,17 +298,19 @@ function KeySlot(props: {
 }) {
   const { button, cell } = props;
   const into: Target = button.folder ? { kind: "folder", id: button.id } : { kind: "slot", ...cell };
+  const name = keyName(button, props.preview, props.platform);
   const drag = useDraggable({
     id: "drag-key:" + button.id,
-    data: { dragKind: "key", buttonId: button.id, button },
+    data: { dragKind: "key", buttonId: button.id, name } satisfies Draggable,
+    attributes: { roleDescription: t.movable },
   });
   const drop = useDroppable({
     id: "drop-cell:" + cell.page + ":" + cell.slot,
-    data: { dropKind: "deck", target: into },
+    data: { dropKind: "deck", target: into, label: button.folder ? name : props.place },
   });
   const over = drop.isOver && !drag.isDragging && props.dragging;
   const summary = summarize(button, props.platform);
-  const { role: _dragRole, "aria-describedby": _dragDesc, ...dragAttrs } = drag.attributes;
+  const { role: _dragRole, ...dragAttrs } = drag.attributes;
 
   return (
     <Tooltip>
@@ -310,7 +333,7 @@ function KeySlot(props: {
           over && (button.folder ? cn("scale-105", selectedRing) : dropTargetRing),
         )}
         aria-pressed={props.selected}
-        aria-label={button.title || summary || t.blankKey}
+        aria-label={name}
         onClick={(event) =>
           props.onSelect(button.id, event.shiftKey ? "range" : event.metaKey || event.ctrlKey ? "toggle" : "single")
         }
@@ -323,11 +346,18 @@ function KeySlot(props: {
   );
 }
 
-function EmptySlot(props: { cell: Cell; selected: boolean; onSelect: (cell: Cell) => void }) {
+function EmptySlot(props: {
+  cell: Cell;
+  label: string;
+  place: string;
+  inviting: boolean;
+  selected: boolean;
+  onSelect: (cell: Cell) => void;
+}) {
   const { cell } = props;
   const drop = useDroppable({
     id: "drop-cell:" + cell.page + ":" + cell.slot,
-    data: { dropKind: "deck", target: { kind: "slot", ...cell } satisfies Target },
+    data: { dropKind: "deck", target: { kind: "slot", ...cell } satisfies Target, label: props.place },
   });
 
   return (
@@ -335,11 +365,12 @@ function EmptySlot(props: { cell: Cell; selected: boolean; onSelect: (cell: Cell
       type="button"
       ref={drop.setNodeRef}
       data-slot-cell={`${cell.page}:${cell.slot}`}
-      data-empty-slot=""
-      aria-label={t.addKey}
+      data-empty-slot={cell.slot}
+      aria-label={props.label}
       aria-pressed={props.selected}
       className={cn(
-        "relative aspect-square bg-key-empty text-transparent shadow-[inset_0_0_0_0.75px_var(--key-empty-border)] transition-colors duration-100 hover:bg-key-empty-hover hover:text-white/45 focus-visible:text-white/45",
+        "relative aspect-square bg-key-empty shadow-[inset_0_0_0_0.75px_var(--key-empty-border)] transition-colors duration-100 hover:bg-key-empty-hover hover:text-white/45 focus-visible:text-white/45",
+        props.inviting ? "text-white/35" : "text-transparent",
         keyCorner,
         focusRing,
         props.selected && cn(selectedRing, "bg-key-empty-hover text-white/60"),
@@ -357,7 +388,7 @@ function EmptySlot(props: { cell: Cell; selected: boolean; onSelect: (cell: Cell
 function BackKey({ page, onBack }: { page: number; onBack: () => void }) {
   const drop = useDroppable({
     id: "drop-back:" + page,
-    data: { dropKind: "deck", target: { kind: "parent" } satisfies Target },
+    data: { dropKind: "deck", target: { kind: "parent" } satisfies Target, label: t.back },
   });
   return (
     <button
