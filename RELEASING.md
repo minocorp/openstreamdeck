@@ -39,6 +39,6 @@ It uses the same App Store Connect key, plus `IOS_DISTRIBUTION_CERTIFICATE` and 
    git tag -a android-v0.2.0 -m "OpenStreamDeck for Android 0.2.0" && git push origin android-v0.2.0
    ```
 
-The `Android Release` workflow then builds and signs the release APK and publishes it on GitHub Releases (without replacing `releases/latest`, which the Mac appcast uses). Running the workflow by hand from `main` is a dry run that keeps the signed APK as a workflow artifact.
+The `Android Release` workflow then builds and signs the release APK and publishes it on GitHub Releases (without replacing `releases/latest`, which the Mac appcast uses). Running the workflow by hand from `main` is a dry run that keeps the signed APK as a workflow artifact. Every run also keeps the app bundle to upload to Google Play, as the artifact that ends in `-play`.
 
 Its secrets live in the `release` environment: `ANDROID_KEYSTORE` (base64 keystore file), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`.
