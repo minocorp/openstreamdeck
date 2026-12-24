@@ -4,7 +4,7 @@
 
 # OpenStreamDeck
 
-Turn an iPhone, iPad or Android device into a deck of keys for your Mac or Windows PC.
+Turn an iPhone, iPad or Android device into a deck of keys for your Mac or Windows PC. Free and open source, with no account.
 
 [Try it in your browser](https://openstreamdeck.com) · [Download](#get-started) · [한국어](https://openstreamdeck.com/ko)
 
@@ -28,7 +28,7 @@ Turn an iPhone, iPad or Android device into a deck of keys for your Mac or Windo
 - **Yours to make.** Pick a key's action, name, color and icon on the computer. The phone changes as you go.
 - **Any size.** From 2 to 8 keys a side. An iPhone turns to fit the shape.
 
-A key can press a keyboard shortcut or a media key, open an app, a file or a website, type saved text, run a shell command or a Mac Shortcut, or open a folder with more keys.
+A key can press a keyboard shortcut or a media key, turn the microphone off and on, open an app, a file or a website, type saved text, run a shell command or a Mac Shortcut, or open a folder with more keys. One key can also run several of these actions in a row.
 
 ## Get started
 
@@ -36,13 +36,15 @@ A key can press a keyboard shortcut or a media key, open an app, a file or a web
 
    | Computer | Phone |
    | :-- | :-- |
-   | [Mac](https://openstreamdeck.com/download/mac), macOS 13 or later | [iPhone and iPad](https://apps.apple.com/app/id6849752879), iOS 26 or later |
+   | [Mac](https://openstreamdeck.com/download/mac), macOS 13 or later | [iPhone and iPad](https://apps.apple.com/app/id6849752879), iOS 18 or later |
    | [Windows](https://openstreamdeck.com/download/windows), or [Windows on Arm](https://openstreamdeck.com/download/windows-arm) | [Android](https://openstreamdeck.com/download/android) (APK), Android 8 or later |
 
 2. On the computer, choose **Connect Phone…** from the menu bar or system tray icon.
 3. Scan the code with the phone, and press a key.
 
-The desktop app updates itself. A phone app older than 0.2 shows only the first 5 × 3 keys.
+The Windows installer is not signed, so Windows may warn you about it: press **More info**, then **Run anyway**.
+
+The desktop app updates itself.
 
 ## Private by design
 

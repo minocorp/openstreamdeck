@@ -4,10 +4,10 @@ node = "26.15.1"
 pnpm = "12.29.0"
 protoc = "37.0"
 buf = "1.76.0"
-"spm:apple/swift-protobuf" = "1.44.0"
-xcodegen = "2.49.1"
+"spm:apple/swift-protobuf" = { version = "1.44.0", os = ["macos"] }
+xcodegen = { version = "2.49.1", os = ["macos"] }
 actionlint = "1.7.12"
-"github:sparkle-project/Sparkle" = { version = "2.11.0", asset_pattern = "Sparkle-*.tar.xz", bin_path = "bin" }
+"github:sparkle-project/Sparkle" = { version = "2.11.0", asset_pattern = "Sparkle-*.tar.xz", bin_path = "bin", os = ["macos"] }
 java = "temurin-21.0.13.1+2.0.LTS"
 
 [tasks."protocol:lint"]

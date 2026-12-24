@@ -1,11 +1,9 @@
-use std::process::Command;
-
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation};
 use objc2_foundation::NSPoint;
 
-use super::system::require_post_events;
+use super::{layout, system::require_post_events};
 use crate::{
     core::{
         config::MediaKey,
@@ -19,7 +17,16 @@ const RETURN_KEY_CODE: u16 = 0x24;
 
 pub fn hotkey(hotkey: Hotkey) -> Result<(), Failure> {
     require_post_events()?;
-    let (code, extra) = key_code(hotkey.key).ok_or(Failure::Unsupported)?;
+    let mut m = hotkey.modifiers;
+    let (mut code, extra) = key_code(hotkey.key).ok_or(Failure::Unsupported)?;
+    // Digits keep their keys on every layout, even where typing one takes Shift.
+    if let Key::Char(c) = hotkey.key
+        && !c.is_ascii_digit()
+        && let Some((typed, shift)) = layout::stroke(c, m.meta)
+    {
+        code = typed;
+        m.shift |= shift;
+    }
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
     let post = |code: u16, down: bool, flags: CGEventFlags| {
         let event = CGEvent::new_keyboard_event(source.as_deref(), code, down).ok_or(Failure::Unsupported)?;
@@ -27,7 +34,6 @@ pub fn hotkey(hotkey: Hotkey) -> Result<(), Failure> {
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
         Ok(())
     };
-    let m = hotkey.modifiers;
     let held: Vec<(u16, CGEventFlags)> = [
         (m.meta, 0x37, CGEventFlags::MaskCommand),
         (m.ctrl, 0x3B, CGEventFlags::MaskControl),
@@ -120,14 +126,7 @@ pub fn media(key: MediaKey) -> Result<(), Failure> {
     })
 }
 
-pub fn shell(command: &str) -> Command {
-    let shell = std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
-    let mut process = Command::new(shell);
-    process.args(["-l", "-c", command]);
-    process
-}
-
-pub(super) fn key_code(key: Key) -> Option<(u16, CGEventFlags)> {
+fn key_code(key: Key) -> Option<(u16, CGEventFlags)> {
     let function = CGEventFlags::MaskSecondaryFn;
     let arrow = CGEventFlags::MaskSecondaryFn | CGEventFlags::MaskNumericPad;
     Some(match key {

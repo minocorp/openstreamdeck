@@ -2,6 +2,8 @@
 
 Bug reports, ideas and pull requests are welcome. For a large change, please [open an issue](https://github.com/minocorp/openstreamdeck/issues) first, so that we agree on it before you spend the time. Report a security problem [in private](SECURITY.md).
 
+With a bug in the desktop app, attach `openstreamdeck.log` from `~/Library/Application Support/OpenStreamDeck` on a Mac or `%APPDATA%\OpenStreamDeck` on Windows.
+
 ## What is where
 
 - `apps/desktop`: the macOS menu bar and Windows system tray app, written in Rust. It runs each button's action and serves phones over a pinned TLS WebSocket.
@@ -28,13 +30,13 @@ The first command installs the tools. `desktop:bundle` builds `apps/desktop/targ
 
 ## Test
 
-Run the checks for the part you changed. CI runs all of them on a pull request.
+Run the checks for the part you changed. On a pull request, CI runs those your change can affect.
 
 | Part | Checks |
 | --- | --- |
 | Desktop app and editor | `mise run desktop:test` |
-| iPhone and iPad app | `mise run ios:test`, `mise run ios:build` |
-| Android app | `mise run android:test`, `mise run android:lint`, `mise run android:build` |
+| iPhone and iPad app | `mise run ios:test`, `mise run ios:build`, `mise run ios:live` |
+| Android app | `mise run android:test`, `mise run android:lint`, `mise run android:build`, `mise run android:live` |
 | Website | `mise run site:test` |
 | Protocol | `mise run protocol:lint`, `mise run protocol:breaking` |
 | Workflows | `mise run workflows:lint` |

@@ -14,7 +14,7 @@ const APP_COLOUR = { music: COLOR.purple, code: COLOR.teal, call: COLOR.green };
 
 const phone = $("#phone");
 const slab = $(".slab");
-const lead = $(".lead");
+const claim = $(".claim");
 const front = $("#front");
 const sections = [...document.querySelectorAll<HTMLElement>("[data-scene]")];
 const windows = APPS.map((name) => $(`[data-app="${name}"]`));
@@ -103,7 +103,7 @@ export class Stage {
         // Under the words, taking a share of the spare height in a tall window.
         const scale = this.within(0.76, 0.52);
         const height = this.size.height * scale;
-        const top = lead.offsetTop + lead.offsetHeight;
+        const top = claim.offsetTop + claim.offsetHeight;
         return { x: 0, y: top + Math.max(30, (innerHeight - top - height) * 0.38) + (height - innerHeight) / 2, scale, tilt: 18, turn: 0, roll: 0 };
       },
       profile: () => PROFILES.home,

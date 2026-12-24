@@ -67,27 +67,22 @@ jobs:
           test -n "$identity"
           echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-      - name: build, sign and pack the app
-        run: mise run desktop:dmg
+      - name: build and sign the app
+        run: mise run desktop:bundle
 
-      - name: notarize and staple the disk image
+      # The app is notarized and stapled before it goes into the disk image, so that a copy of it opens offline too.
+      - name: notarize and staple the app and the disk image
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          key="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s\n' "$APPLE_API_KEY" > "$key"
-          auth=(--key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
-          result=$(xcrun notarytool submit "$DMG" "${auth[@]}" --wait --timeout 2h --output-format json) || true
-          echo "$result"
-          if [ "$(jq -r .status <<< "$result")" != Accepted ]; then
-            id=$(jq -r '.id // empty' <<< "$result")
-            if [ -n "$id" ]; then xcrun notarytool log "$id" "${auth[@]}"; fi
-            exit 1
-          fi
-          rm "$key"
-          xcrun stapler staple "$DMG"
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$APPLE_API_KEY" > "$APPLE_API_KEY_PATH"
+          apps/desktop/scripts/notarize.sh apps/desktop/target/OpenStreamDeck.app
+          apps/desktop/scripts/dmg.sh
+          apps/desktop/scripts/notarize.sh "$DMG"
+          rm "$APPLE_API_KEY_PATH"
           spctl --assess --type open --context context:primary-signature --verbose "$DMG"
           spctl --assess --type execute --verbose apps/desktop/target/OpenStreamDeck.app
 
@@ -97,7 +92,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body \
-            > "$RUNNER_TEMP/notes.md"
+            > apps/desktop/target/notes.md
 
       - name: add this version to the Sparkle appcast
         env:
@@ -109,8 +104,8 @@ jobs:
           gh release download --repo "$GITHUB_REPOSITORY" --pattern appcast.xml --dir "$feed" \
             || echo "no earlier appcast: starting a new one"
           cp "$DMG" "$feed/"
-          if [ -f "$RUNNER_TEMP/notes.md" ]; then
-            cp "$RUNNER_TEMP/notes.md" "$feed/OpenStreamDeck-$VERSION.md"
+          if [ -f apps/desktop/target/notes.md ]; then
+            cp apps/desktop/target/notes.md "$feed/OpenStreamDeck-$VERSION.md"
           fi
           printf '%s' "$SPARKLE_PRIVATE_KEY" | generate_appcast --ed-key-file - \
             --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/" \
@@ -127,6 +122,7 @@ jobs:
           path: |
             ${{ env.DMG }}
             apps/desktop/target/appcast.xml
+            apps/desktop/target/notes.md
           if-no-files-found: error
           retention-days: 7
 
@@ -145,7 +141,6 @@ jobs:
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -168,63 +163,11 @@ jobs:
           }
           "VERSION=$version" >> $env:GITHUB_ENV
 
-      - name: build the editor and Windows executable
+      - name: build the editor and the Windows installer
         shell: pwsh
         run: |
           mise run desktop:editor
-          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }} -SkipInstaller
-
-      - name: sign the Windows executable if a certificate is configured
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          if (-not $env:WINDOWS_CERTIFICATE) {
-            Write-Host "No WINDOWS_CERTIFICATE configured; skipping Authenticode signing."
-            exit 0
-          }
-          $target = if ("${{ matrix.arch }}" -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
-          $exe = "apps/desktop/target/$target/release/openstreamdeck.exe"
-          $pfx = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\*\signtool.exe" |
-            Where-Object { $_.Directory.Name -in @("arm64", "x64") } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
-          try {
-            & $signtool sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $signtool verify /pa $exe
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
-          }
-
-      - name: build and optionally sign the Windows installer
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }} -SkipBuild
-          $setup = "apps/desktop/target/OpenStreamDeck-$env:VERSION-${{ matrix.arch }}-setup.exe"
-          if ($env:WINDOWS_CERTIFICATE) {
-            $pfx = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\*\signtool.exe" |
-            Where-Object { $_.Directory.Name -in @("arm64", "x64") } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
-            try {
-              & $signtool sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setup
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              & $signtool verify /pa $setup
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            } finally {
-              Remove-Item $pfx -Force -ErrorAction SilentlyContinue
-            }
-          }
+          apps/desktop/scripts/package.ps1 -Arch ${{ matrix.arch }}
 
       - name: upload Windows installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -278,8 +221,7 @@ jobs:
           VERSION: ${{ needs.macos.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body \
-            > "$RUNNER_TEMP/notes.md"
+          mv dist/notes.md "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "OpenStreamDeck $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
             dist/*

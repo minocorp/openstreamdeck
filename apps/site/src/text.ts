@@ -2,7 +2,7 @@
 const en = {
   path: "/",
   title: "OpenStreamDeck: your phone, now with buttons",
-  description: "Turn an iPhone, iPad or Android phone into a deck of buttons for your Mac or Windows PC. Free, with no account.",
+  description: "Turn an iPhone, iPad or Android phone into a deck of buttons for your Mac or Windows PC. Free and open source, with no account.",
   other: { path: "/ko", lang: "ko", label: "한국어" },
   main: "Main",
   download: "Download",
@@ -11,6 +11,7 @@ const en = {
   hero: {
     title: ["Your phone,", "now with buttons."],
     lead: "OpenStreamDeck turns an iPhone, iPad or Android phone into a deck of keys for your Mac or PC. Press one: this page is the computer.",
+    claim: "Free and open source. No account, and no limit on keys.",
   },
   front: {
     title: "The deck follows the app in front.",
@@ -39,12 +40,13 @@ const en = {
   },
   make: {
     title: "Now make one yourself.",
-    lead: "Pick what it does, then how it looks. In the app you do this on your computer, and the phone changes as you go.",
+    lead: "Pick what it does, then how it looks. In the app you do this on your computer, and the phone changes as you go. One key can also run several steps in a row.",
+    editor: "The desktop editor on a Mac, with a key named Coffee selected",
     kinds: [
       ["Press a shortcut", "Any keys you can hold down together"],
       ["Open something", "An app, a file, a folder or a link"],
       ["Type text", "The reply you write ten times a day"],
-      ["Control media", "Play, skip, mute and volume"],
+      ["Control media", "Play, skip, volume and muting your mic"],
       ["Run a command", "A shell command, or a Shortcut on Mac"],
       ["Open a folder", "More keys inside a key"],
     ],
@@ -87,7 +89,8 @@ const en = {
     mac: "macOS 13 or later",
     windows: "For most PCs",
     windowsArm: "Windows on Arm",
-    ios: "iPhone and iPad, iOS 26 or later",
+    windowsWarning: "If Windows warns you, press More info, then Run anyway.",
+    ios: "iPhone and iPad, iOS 18 or later",
     android: "APK, Android 8 or later",
   },
   footer: { by: "Made by", privacy: "Privacy", support: "Support", note: "Not affiliated with Elgato or Corsair." },
@@ -132,7 +135,7 @@ export type Text = typeof en;
 const ko: Text = {
   path: "/ko",
   title: "OpenStreamDeck: 내 폰에 버튼이 생겼다",
-  description: "iPhone, iPad, Android 폰을 Mac과 Windows PC의 버튼 덱으로 쓰세요. 무료이고 계정이 필요 없습니다.",
+  description: "iPhone, iPad, Android 폰을 Mac과 Windows PC의 버튼 덱으로 쓰세요. 무료 오픈 소스이고 계정이 필요 없습니다.",
   other: { path: "/", lang: "en", label: "English" },
   main: "메인",
   download: "다운로드",
@@ -141,6 +144,7 @@ const ko: Text = {
   hero: {
     title: ["내 폰에", "버튼이 생겼다."],
     lead: "OpenStreamDeck은 iPhone, iPad, Android 폰을 Mac과 PC의 버튼 덱으로 바꿉니다. 하나 눌러 보세요. 이 페이지가 컴퓨터입니다.",
+    claim: "무료 오픈 소스입니다. 계정도, 키 개수 제한도 없습니다.",
   },
   front: {
     title: "앞에 온 앱을 덱이 따라갑니다.",
@@ -169,12 +173,13 @@ const ko: Text = {
   },
   make: {
     title: "이번엔 직접 만들어 보세요.",
-    lead: "할 일을 고르고 모양을 정하세요. 실제 앱에서는 컴퓨터에서 고치면 폰이 바로 바뀝니다.",
+    lead: "할 일을 고르고 모양을 정하세요. 실제 앱에서는 컴퓨터에서 고치면 폰이 바로 바뀝니다. 키 하나에 여러 동작을 순서대로 담을 수도 있습니다.",
+    editor: "Mac의 데스크톱 편집기에서 커피 키를 고른 화면",
     kinds: [
       ["단축키 누르기", "함께 누를 수 있는 키라면 무엇이든"],
       ["열기", "앱, 파일, 폴더, 링크"],
       ["텍스트 입력하기", "하루에 열 번씩 쓰는 그 답장"],
-      ["미디어 조작하기", "재생, 건너뛰기, 음소거, 음량"],
+      ["미디어 조작하기", "재생, 건너뛰기, 음량, 마이크 음소거"],
       ["명령 실행하기", "셸 명령, Mac에서는 단축어도"],
       ["폴더 열기", "키 안에 더 많은 키"],
     ],
@@ -217,7 +222,8 @@ const ko: Text = {
     mac: "macOS 13 이상",
     windows: "대부분의 PC",
     windowsArm: "Arm용 Windows",
-    ios: "iPhone과 iPad, iOS 26 이상",
+    windowsWarning: "Windows에서 경고가 뜨면 '추가 정보'를 누르고 '실행'을 누르세요.",
+    ios: "iPhone과 iPad, iOS 18 이상",
     android: "APK, Android 8 이상",
   },
   footer: { by: "만든 곳", privacy: "개인정보 처리방침", support: "지원", note: "Elgato, Corsair와 관련이 없습니다." },

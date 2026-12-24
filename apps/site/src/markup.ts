@@ -68,6 +68,7 @@ ${head(
   <section id="top" data-scene="hero" tabindex="-1">
     <h1 aria-label="${escape(t.hero.title.join(" "))}">${t.hero.title.map((line) => `<span class="line" aria-hidden="true">${line}</span>`).join("")}</h1>
     <p class="lead">${t.hero.lead}</p>
+    <p class="claim">${t.hero.claim}</p>
   </section>
 
   <section id="front" data-scene="front" tabindex="-1">
@@ -91,6 +92,7 @@ ${head(
         <fieldset class="swatches"><legend>${t.make.color}</legend><label style="--swatch:#1f1f1f"><input type="radio" name="color" value="" aria-label="${t.make.none}" /></label>${swatches}</fieldset>
         <fieldset class="icons" id="maker-icons"><legend>${t.make.icon}</legend></fieldset>
       </form>
+      <img class="editor" src="/src/editor-${locale}.webp" alt="${t.make.editor}" width="1760" height="1120" loading="lazy" />
     </div>
   </section>
 
@@ -125,7 +127,7 @@ ${head(
       <h2>${t.get.title}</h2>
       <p>${t.get.lead}</p>
       <div class="halves">
-        <div><h3>${t.get.computer}</h3><ul>${link("Mac", "/download/mac", t.get.mac, "mac")}${link("Windows", "/download/windows", t.get.windows, "windows")}<li class="small"><a href="/download/windows-arm">${t.get.windowsArm}</a></li></ul></div>
+        <div><h3>${t.get.computer}</h3><ul>${link("Mac", "/download/mac", t.get.mac, "mac")}${link("Windows", "/download/windows", t.get.windows, "windows")}<li class="small"><a href="/download/windows-arm">${t.get.windowsArm}</a></li><li><span>${t.get.windowsWarning}</span></li></ul></div>
         <div><h3>${t.get.phone}</h3><ul>${link("iPhone", APP_STORE, t.get.ios, "ios")}${link("Android", "/download/android", t.get.android, "android")}</ul></div>
       </div>
     </div>

@@ -30,10 +30,8 @@ pub fn key_app_icon(target: &str, size: u32) -> Option<AppIcon> {
 }
 
 fn is_valid_icon_target(target: &str) -> bool {
-    if target.len() > APPS_FOLDER_PREFIX.len()
-        && target[..APPS_FOLDER_PREFIX.len()].eq_ignore_ascii_case(APPS_FOLDER_PREFIX)
-    {
-        return true;
+    if target.get(..APPS_FOLDER_PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(APPS_FOLDER_PREFIX)) {
+        return target.len() > APPS_FOLDER_PREFIX.len();
     }
     let path = Path::new(target);
     path.is_absolute() && path.exists()
@@ -158,5 +156,18 @@ mod tests {
             }
         }
         assert!(!is_full_bleed_tile(&silhouette));
+    }
+
+    #[test]
+    fn a_path_with_korean_names_is_a_target_like_any_other() {
+        // The sixteen bytes that the prefix is long end inside a character here.
+        assert!(!is_valid_icon_target("C:\\사용자\\바탕 화면\\없는 파일.exe"));
+        assert!(is_valid_icon_target("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+    }
+
+    #[test]
+    fn draws_the_icons_of_start_menu_entries() {
+        let apps = crate::os::windows::apps::installed_apps();
+        assert!(apps.iter().take(10).any(|app| app_icon(&app.path, 64).is_some()));
     }
 }

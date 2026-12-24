@@ -1,15 +1,21 @@
-export const RELEASES = "https://github.com/minocorp/openstreamdeck/releases";
+import { REPOSITORY } from "../src/site";
 
-export const FILES: Record<string, { tag: RegExp; file: (version: string) => string }> = {
-  mac: { tag: /\/(v([\d.]+))</, file: (version) => `OpenStreamDeck-${version}.dmg` },
-  windows: { tag: /\/(v([\d.]+))</, file: (version) => `OpenStreamDeck-${version}-x64-setup.exe` },
-  "windows-arm": { tag: /\/(v([\d.]+))</, file: (version) => `OpenStreamDeck-${version}-arm64-setup.exe` },
-  android: { tag: /\/(android-v([\d.]+))</, file: (version) => `OpenStreamDeck-${version}.apk` },
+export const RELEASES = `${REPOSITORY}/releases`;
+/** Every tag of the repository in one short answer: what `git fetch` asks first, which has no rate limit like the API's. */
+export const REFS = `${REPOSITORY}.git/info/refs?service=git-upload-pack`;
+
+export const FILES: Record<string, { tag: string; file: (version: string) => string }> = {
+  mac: { tag: "v", file: (version) => `OpenStreamDeck-${version}.dmg` },
+  windows: { tag: "v", file: (version) => `OpenStreamDeck-${version}-x64-setup.exe` },
+  "windows-arm": { tag: "v", file: (version) => `OpenStreamDeck-${version}-arm64-setup.exe` },
+  android: { tag: "android-v", file: (version) => `OpenStreamDeck-${version}.apk` },
 };
 
-/** The newest release's file, from the feed GitHub publishes newest first. */
-export function newest(feed: string, name: string): string | null {
+/** Where the file is if that version has one, newest version first. */
+export function candidates(refs: string, name: string): string[] {
   const wanted = FILES[name];
-  const found = wanted && feed.match(wanted.tag);
-  return found ? `${RELEASES}/download/${found[1]}/${wanted.file(found[2]!)}` : null;
+  if (!wanted) return [];
+  const tags = refs.matchAll(new RegExp(`refs/tags/${wanted.tag}(\\d+\\.\\d+\\.\\d+)$`, "gm"));
+  const versions = [...tags].map((tag) => tag[1]!).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  return versions.map((version) => `${RELEASES}/download/${wanted.tag}${version}/${wanted.file(version)}`);
 }
