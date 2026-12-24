@@ -29,13 +29,19 @@ public final class DeckSession {
     public enum PressStatus: Equatable, Sendable {
         case running
         case succeeded
-        case failed(String?)
+        case failed(PressFailure)
+    }
+
+    public enum PressFailure: Equatable, Sendable {
+        case reported(String?)
+        /// The connection was lost before the result came, so the action may or may not have run.
+        case unconfirmed
     }
 
     public struct FailureNotice: Equatable, Sendable {
         public let buttonID: String
         public let title: String
-        public let message: String?
+        public let failure: PressFailure
     }
 
     public struct Level: Identifiable, Sendable {
@@ -70,7 +76,9 @@ public final class DeckSession {
         var slowPress: Duration = .milliseconds(300)
         var welcomeTimeout: Duration = .seconds(10)
         var keepAliveInterval: Duration = .seconds(5)
-        var keepAliveTimeout: Duration = .seconds(10)
+        var keepAliveTimeout: Duration = .seconds(3)
+        var outOfReachDelay: Duration = .seconds(15)
+        var screenHold: Duration = .seconds(180)
         var succeededDisplay: Duration = .milliseconds(1500)
         var failedDisplay: Duration = .seconds(4)
         var announcementDisplay: Duration = .seconds(2)
@@ -78,10 +86,11 @@ public final class DeckSession {
         static let live = Timings()
     }
 
-    public static let slowPress = Duration.milliseconds(300)
-
-    public let computer: Computer
+    public private(set) var computer: Computer
     public private(set) var state = State.connecting
+    public private(set) var isOutOfReach = false
+    /// Connected now, or lost the connection only a few minutes ago.
+    public private(set) var isRecentlyConnected = false
     public private(set) var profile: DeckProfile?
     public private(set) var grid = Grid.standard
     public private(set) var images: [String: CGImage] = [:]
@@ -92,7 +101,7 @@ public final class DeckSession {
 
     @ObservationIgnored private var credential: Credential
     @ObservationIgnored private let deviceName: String
-    @ObservationIgnored private let onWelcome: @MainActor (DeckWelcome) -> Void
+    @ObservationIgnored private let onWelcome: @MainActor (Computer, DeckWelcome) -> Void
     @ObservationIgnored private let connectTransport: @Sendable (Computer, Bool) async throws -> any DeckTransport
     @ObservationIgnored private let networkUpdates: (() -> AsyncStream<NetworkAvailability>)?
     @ObservationIgnored private let cache: DeckCache?
@@ -104,6 +113,9 @@ public final class DeckSession {
     @ObservationIgnored private var sendContinuation: AsyncStream<DeckPhoneMessage>.Continuation?
     @ObservationIgnored private var backoffWakeup: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var connection: (any DeckTransport)?
+    @ObservationIgnored private var probe: AsyncStream<Void>.Continuation?
+    @ObservationIgnored private var outOfReachTask: Task<Void, Never>?
+    @ObservationIgnored private var screenHoldTask: Task<Void, Never>?
     @ObservationIgnored private var nextPressID: UInt32 = 0
     @ObservationIgnored private var pending: [UInt32: (buttonID: String, start: ContinuousClock.Instant)] = [:]
     @ObservationIgnored private var latest: [String: UInt32] = [:]
@@ -111,7 +123,6 @@ public final class DeckSession {
     @ObservationIgnored private var announcement: Task<Void, Never>?
     @ObservationIgnored private var failureNoticeTask: Task<Void, Never>?
     @ObservationIgnored private var rawImages: [String: Data] = [:]
-    @ObservationIgnored private var awaitingFirstProfile = false
     @ObservationIgnored private var isNetworkAvailable = true
 
     public convenience init(
@@ -119,7 +130,7 @@ public final class DeckSession {
         credential: Credential,
         deviceName: String,
         cache: DeckCache? = .shared,
-        onWelcome: @escaping @MainActor (DeckWelcome) -> Void = { _ in }
+        onWelcome: @escaping @MainActor (Computer, DeckWelcome) -> Void = { _, _ in }
     ) {
         self.init(
             computer: computer,
@@ -141,7 +152,7 @@ public final class DeckSession {
         timings: Timings = .live,
         networkUpdates: (() -> AsyncStream<NetworkAvailability>)? = nil,
         connectTransport: @escaping @Sendable (Computer, Bool) async throws -> any DeckTransport,
-        onWelcome: @escaping @MainActor (DeckWelcome) -> Void = { _ in }
+        onWelcome: @escaping @MainActor (Computer, DeckWelcome) -> Void = { _, _ in }
     ) {
         self.computer = computer
         self.credential = credential
@@ -170,6 +181,7 @@ public final class DeckSession {
         guard runner == nil else { return }
         state = isNetworkAvailable ? .connecting : .offline
         startNetworkMonitor()
+        startOutOfReachCountdown()
         runner = Task { await run() }
     }
 
@@ -187,6 +199,7 @@ public final class DeckSession {
         failureNoticeTask = nil
         failureNotice = nil
         clearPresses()
+        resetReach()
     }
 
     public func retry() {
@@ -225,6 +238,7 @@ public final class DeckSession {
             try? await Task.sleep(for: slowDelay)
             guard !Task.isCancelled, let self, self.latest[buttonID] == pressID else { return }
             self.statuses[buttonID] = .running
+            self.probe?.yield()
         }
         var press = DeckPress()
         press.pressID = pressID
@@ -236,8 +250,8 @@ public final class DeckSession {
         guard snapshot.hasProfile else { return }
         grid = Grid(snapshot.hasGrid ? snapshot.grid : nil)
         profile = snapshot.profile
-        rawImages = snapshot.images
         images = Self.decodeSync(snapshot.images)
+        rawImages = snapshot.images.filter { images[$0.key] != nil }
     }
 
     private func startNetworkMonitor() {
@@ -256,6 +270,7 @@ public final class DeckSession {
     private func handleNetworkChange(_ availability: NetworkAvailability, changed: Bool) {
         isNetworkAvailable = availability.isSatisfied
         guard changed else { return }
+        probe?.yield()
         if !availability.isSatisfied {
             if state == .connecting || state == .reconnecting {
                 state = .offline
@@ -264,6 +279,8 @@ public final class DeckSession {
         }
         if state == .offline {
             state = profile == nil ? .connecting : .reconnecting
+            resetReach()
+            startOutOfReachCountdown()
         }
         wakeBackoff()
     }
@@ -289,7 +306,11 @@ public final class DeckSession {
             }
             guard !Task.isCancelled else { return }
             tearDownConnection()
-            clearPresses()
+            if state == .connected {
+                failPendingPresses()
+                startOutOfReachCountdown()
+                startScreenRelease()
+            }
             if !isNetworkAvailable {
                 state = .offline
             } else if state == .connected || profile != nil {
@@ -341,20 +362,36 @@ public final class DeckSession {
         }
         try Task.checkCancellation()
         self.connection = connection
+        dropUnusedImages()
         try await connection.send(.with { $0.hello = hello })
         let welcome = try await welcome(from: connection)
         try Task.checkCancellation()
         if !welcome.issuedToken.isEmpty { credential = .token(welcome.issuedToken) }
-        awaitingFirstProfile = true
+        adopt(welcome)
         state = .connected
+        resetReach()
+        isRecentlyConnected = true
         startSendLoop(for: connection)
         reset()
-        onWelcome(welcome)
+        onWelcome(computer, welcome)
+        let (probes, probe) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        self.probe = probe
         let keepAliveInterval = timings.keepAliveInterval
         let keepAliveTimeout = timings.keepAliveTimeout
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                await Self.keepAlive(connection, interval: keepAliveInterval, timeout: keepAliveTimeout)
+                while true {
+                    try await Task.sleep(for: keepAliveInterval)
+                    probe.yield()
+                }
+            }
+            group.addTask {
+                for await _ in probes {
+                    guard await connection.ping(timeout: keepAliveTimeout) else {
+                        connection.close()
+                        return
+                    }
+                }
             }
             while true {
                 await handle(try await connection.receive())
@@ -381,6 +418,8 @@ public final class DeckSession {
     }
 
     private func tearDownConnection() {
+        probe?.finish()
+        probe = nil
         sendContinuation?.finish()
         sendContinuation = nil
         sendTask?.cancel()
@@ -396,7 +435,23 @@ public final class DeckSession {
         case .token(let token): hello.token = token
         case .pairingCode(let code): hello.pairingCode = code
         }
+        hello.imageIds = images.keys.sorted()
         return hello
+    }
+
+    private func adopt(_ welcome: DeckWelcome) {
+        computer.name = welcome.desktopName
+        if !welcome.hosts.isEmpty, let port = UInt16(exactly: welcome.port), port > 0 {
+            computer.hosts = welcome.hosts
+            computer.port = port
+        }
+    }
+
+    /// Only between connections: the desktop counts on the phone keeping every image it sent or was told about.
+    private func dropUnusedImages() {
+        let used = profile.map { Self.imageIDs(in: $0.pages) } ?? []
+        rawImages = rawImages.filter { used.contains($0.key) }
+        images = images.filter { used.contains($0.key) }
     }
 
     private func welcome(from connection: any DeckTransport) async throws -> DeckWelcome {
@@ -417,20 +472,6 @@ public final class DeckSession {
         }
     }
 
-    private nonisolated static func keepAlive(_ connection: any DeckTransport, interval: Duration, timeout: Duration) async {
-        while true {
-            do {
-                try await Task.sleep(for: interval)
-            } catch {
-                return
-            }
-            guard await connection.ping(timeout: timeout) else {
-                connection.close()
-                return
-            }
-        }
-    }
-
     private func handle(_ message: DeckDesktopMessage) async {
         switch message.body {
         case .showProfile(let shown)?:
@@ -445,14 +486,8 @@ public final class DeckSession {
     private func show(_ message: DeckShowProfile) async {
         let decoded = await Self.decode(message.images)
         guard !Task.isCancelled else { return }
-        if awaitingFirstProfile {
-            awaitingFirstProfile = false
-            rawImages = message.images
-            images = decoded
-        } else {
-            rawImages.merge(message.images) { _, new in new }
-            images.merge(decoded) { _, new in new }
-        }
+        rawImages.merge(message.images.filter { decoded[$0.key] != nil }) { _, new in new }
+        images.merge(decoded) { _, new in new }
         let previous = profile?.id
         grid = Grid(message.hasGrid ? message.grid : nil)
         profile = message.profile
@@ -506,23 +541,32 @@ public final class DeckSession {
 
     private func complete(_ result: DeckPressResult) {
         guard let press = pending.removeValue(forKey: result.pressID), latest[press.buttonID] == result.pressID else { return }
-        let buttonID = press.buttonID
+        if !result.ok {
+            settle(press.buttonID, as: .failed(.reported(result.errorMessage.isEmpty ? nil : result.errorMessage)))
+        } else if press.start.duration(to: .now) > timings.slowPress {
+            settle(press.buttonID, as: .succeeded)
+        } else {
+            settle(press.buttonID, as: nil)
+        }
+    }
+
+    private func failPendingPresses() {
+        for (pressID, press) in pending.sorted(by: { $0.key < $1.key }) where latest[press.buttonID] == pressID {
+            settle(press.buttonID, as: .failed(.unconfirmed))
+        }
+        pending = [:]
+    }
+
+    private func settle(_ buttonID: String, as status: PressStatus?) {
         latest[buttonID] = nil
         timers[buttonID]?.cancel()
-        let errorMessage = result.errorMessage.isEmpty ? nil : result.errorMessage
-        let status: PressStatus? = if !result.ok {
-            .failed(errorMessage)
-        } else if press.start.duration(to: .now) > timings.slowPress {
-            .succeeded
-        } else {
-            nil
-        }
         statuses[buttonID] = status
-        if !result.ok {
-            showFailureNotice(buttonID: buttonID, message: errorMessage)
+        guard let status else { return }
+        var displayDuration = timings.succeededDisplay
+        if case .failed(let failure) = status {
+            showFailureNotice(buttonID: buttonID, failure: failure)
+            displayDuration = timings.failedDisplay
         }
-        guard status != nil else { return }
-        let displayDuration = result.ok ? timings.succeededDisplay : timings.failedDisplay
         timers[buttonID] = Task { [weak self] in
             try? await Task.sleep(for: displayDuration)
             guard !Task.isCancelled else { return }
@@ -530,9 +574,9 @@ public final class DeckSession {
         }
     }
 
-    private func showFailureNotice(buttonID: String, message: String?) {
+    private func showFailureNotice(buttonID: String, failure: PressFailure) {
         let title = buttonTitle(for: buttonID) ?? ""
-        failureNotice = FailureNotice(buttonID: buttonID, title: title, message: message)
+        failureNotice = FailureNotice(buttonID: buttonID, title: title, failure: failure)
         failureNoticeTask?.cancel()
         let displayDuration = timings.failedDisplay
         failureNoticeTask = Task { [weak self] in
@@ -577,7 +621,35 @@ public final class DeckSession {
             cache?.remove(for: computer.id)
         }
         tearDownConnection()
-        clearPresses()
+        resetReach()
+    }
+
+    private func startOutOfReachCountdown() {
+        guard outOfReachTask == nil else { return }
+        let delay = timings.outOfReachDelay
+        outOfReachTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.isOutOfReach = true
+        }
+    }
+
+    private func startScreenRelease() {
+        let hold = timings.screenHold
+        screenHoldTask = Task { [weak self] in
+            try? await Task.sleep(for: hold)
+            guard !Task.isCancelled else { return }
+            self?.isRecentlyConnected = false
+        }
+    }
+
+    private func resetReach() {
+        outOfReachTask?.cancel()
+        outOfReachTask = nil
+        isOutOfReach = false
+        screenHoldTask?.cancel()
+        screenHoldTask = nil
+        isRecentlyConnected = false
     }
 
     private func clearPresses() {

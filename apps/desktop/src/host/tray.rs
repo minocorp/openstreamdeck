@@ -22,7 +22,7 @@ use tray_icon::{
 
 use crate::{
     core::app::{Core, Paths},
-    host::{i18n::Lang, window::EditorWindow},
+    host::{i18n::Lang, log, notices, window::EditorWindow},
     net::{
         editor::{HostHooks, Picker},
         server::{self, Services},
@@ -46,7 +46,7 @@ enum UserEvent {
     SyncLoginCheck(bool),
     NativeDrop { paths: Vec<String>, x: i32, y: i32 },
     WindowIpc(String),
-    Sessions,
+    Status,
     Update(Option<String>),
     CheckForUpdates,
     InstallAndQuit(Option<PathBuf>),
@@ -61,6 +61,7 @@ struct Items {
     permission_separator: PredefinedMenuItem,
     login: CheckMenuItem,
     update: Option<MenuItem>,
+    licenses: Option<MenuItem>,
     quit: MenuItem,
     permission_shown: bool,
     icon: Option<TrayIcon>,
@@ -69,7 +70,7 @@ struct Items {
 impl Items {
     const PERMISSION_POSITION: usize = 5;
 
-    fn new(lang: Lang, updates: bool) -> anyhow::Result<Items> {
+    fn new(lang: Lang, updates: bool, licenses: bool) -> anyhow::Result<Items> {
         #[cfg(target_os = "macos")]
         let quit_accelerator = Some(Accelerator::new(Modifiers::META, Code::KeyQ));
         #[cfg(not(target_os = "macos"))]
@@ -84,6 +85,7 @@ impl Items {
             permission_separator: PredefinedMenuItem::separator(),
             login: CheckMenuItem::new(lang.open_at_login(), true, Native::opens_at_login(), None),
             update: updates.then(|| MenuItem::new(lang.check_for_updates(), true, None)),
+            licenses: licenses.then(|| MenuItem::new(lang.licenses(), true, None)),
             quit: MenuItem::new(lang.quit(), true, quit_accelerator),
             permission_shown: false,
             icon: None,
@@ -92,7 +94,7 @@ impl Items {
         let sep_mid = PredefinedMenuItem::separator();
         let mut entries: Vec<&dyn IsMenuItem> =
             vec![&items.status, &sep_top, &items.open_editor, &items.connect, &sep_mid, &items.login];
-        entries.extend(items.update.as_ref().map(|update| update as &dyn IsMenuItem));
+        entries.extend([&items.update, &items.licenses].into_iter().flatten().map(|item| item as &dyn IsMenuItem));
         entries.push(&items.quit);
         items.menu.append_items(&entries)?;
         Ok(items)
@@ -117,17 +119,23 @@ impl Items {
 }
 
 pub fn run() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
-    let lang = Lang::system();
     let paths = Paths::system().context("no application data folder")?;
-    let mut lock = match Native::single_instance(&paths)? {
-        Some(lock) => Some(lock),
-        None => {
-            tracing::info!("OpenStreamDeck is already running");
-            return Ok(());
-        }
+    log::init(&paths.root);
+    tracing::info!("OpenStreamDeck {} on {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
+    start(paths).inspect_err(|error| tracing::error!("{error:#}"))
+}
+
+fn start(paths: Paths) -> anyhow::Result<()> {
+    let lang = Lang::system();
+    let Some(_lock) = Native::single_instance(&paths)? else {
+        tracing::info!("OpenStreamDeck is already running");
+        return Ok(());
     };
+    Native::watch_keyboard_layout();
+    Native::prepare_shell();
     let webview_dir = paths.webview();
+    let data_dir = paths.root.clone();
+    let notices = notices::file();
     let core = Core::open(paths, lang, Arc::new(Native))?;
     let runtime = tokio::runtime::Runtime::new()?;
 
@@ -161,6 +169,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let updater = Updater::start(
         lang,
+        &data_dir,
         {
             let proxy = proxy.clone();
             move |version| {
@@ -197,28 +206,26 @@ pub fn run() -> anyhow::Result<()> {
         native_window: true,
     };
 
-    let services = runtime.block_on(server::start_with_hooks(core.clone(), hooks))?;
+    let services = runtime.block_on(server::start(core.clone(), hooks))?;
     let editor_origin = format!("http://127.0.0.1:{}", services.editor.port);
     runtime.spawn({
         let mut sessions = core.sessions();
+        let mut phone = services.phone.clone();
         let proxy = proxy.clone();
         async move {
-            while sessions.changed().await.is_ok() {
-                if proxy.send_event(UserEvent::Sessions).is_err() {
+            while tokio::select! { changed = sessions.changed() => changed, changed = phone.changed() => changed }
+                .is_ok()
+            {
+                if proxy.send_event(UserEvent::Status).is_err() {
                     break;
                 }
             }
         }
     });
     core.set_front_app(Native::front_app());
-    // Offload front-app profile rendering onto Tokio so the OS UI/WinEvent thread never blocks on disk or icon work.
     let front_app_observer = Native::observe_front_app({
         let core = core.clone();
-        let handle = runtime.handle().clone();
-        move |app| {
-            let core = core.clone();
-            handle.spawn_blocking(move || core.set_front_app(app));
-        }
+        move |app| core.set_front_app(app)
     });
     let activate_observer = Native::observe_activate({
         let proxy = proxy.clone();
@@ -233,7 +240,7 @@ pub fn run() -> anyhow::Result<()> {
         }
     });
 
-    let mut items = Items::new(lang, updater.is_some())?;
+    let mut items = Items::new(lang, updater.is_some(), notices.is_some())?;
     let mut editor_window: Option<EditorWindow> = None;
     let mut permission_allowed = core.os.can_post_events();
     let mut next_permission_check =
@@ -317,6 +324,10 @@ pub fn run() -> anyhow::Result<()> {
                 #[cfg(not(target_os = "macos"))]
                 let builder = builder.with_icon(icon(Native::tray_icon_color()));
                 items.icon = builder.build().inspect_err(|error| tracing::error!("tray icon failed: {error}")).ok();
+                // Nothing to press keys with yet, so say how to get there instead of waiting in the menu bar.
+                if core.devices().is_empty() {
+                    open_editor(&mut editor_window, Some("pair"));
+                }
             }
             Event::Reopen { .. } | Event::UserEvent(UserEvent::Activate) => {
                 open_editor(&mut editor_window, None);
@@ -328,7 +339,7 @@ pub fn run() -> anyhow::Result<()> {
                 EditorWindow::close(&mut editor_window);
                 core.set_preview_profile(None);
             }
-            Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
+            Event::UserEvent(UserEvent::Status) => items.status.set_text(status(&core, &services)),
             Event::UserEvent(UserEvent::Theme) => {
                 if let Some(tray) = &items.icon {
                     let _ = tray.set_icon(Some(icon(Native::tray_icon_color())));
@@ -378,12 +389,9 @@ pub fn run() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::InstallAndQuit(installer_path)) => {
                 EditorWindow::close(&mut editor_window);
                 quit(&services, &mut items, &mut stopped, control_flow);
-                // Drop the single-instance lock BEFORE launching the Windows silent installer so Inno Setup's
-                // AppMutex check never aborts due to a race.
-                let _ = lock.take();
                 #[cfg(target_os = "windows")]
                 if let Some(path) = installer_path
-                    && let Err(error) = crate::updater::spawn_installer(&path)
+                    && let Err(error) = crate::updater::spawn_installer(&path, &data_dir)
                 {
                     tracing::error!("failed to start verified installer: {error:#}");
                 }
@@ -405,6 +413,12 @@ pub fn run() -> anyhow::Result<()> {
                     let actual = Native::opens_at_login();
                     items.login.set_checked(actual);
                     core.notify_settings_changed(actual, core.os.can_post_events());
+                } else if let Some(file) = &notices
+                    && items.licenses.as_ref().is_some_and(|licenses| licenses.id() == id)
+                {
+                    if let Err(error) = core.os.open(&file.to_string_lossy()) {
+                        tracing::warn!("could not open the licenses: {error}");
+                    }
                 } else if let Some(updater) = &updater
                     && items.update.as_ref().is_some_and(|update| update.id() == id)
                 {
@@ -433,9 +447,9 @@ fn quit(services: &Services, items: &mut Items, stopped: &mut bool, control_flow
 }
 
 fn status(core: &Core, services: &Services) -> String {
-    match &services.phone {
+    match &*services.phone.borrow() {
         Ok(_) => core.lang.phones_connected(Core::connected_count(&core.sessions().borrow())),
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(services.phone_port_bound),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(services.requested_port),
         Err(error) => error.to_string(),
     }
 }

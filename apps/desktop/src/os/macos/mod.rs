@@ -2,18 +2,22 @@ mod apps;
 mod emoji;
 mod icons;
 mod input;
+mod layout;
+mod mic;
+mod shell;
 mod system;
 
-use std::{io, process::Command};
+use std::{io, process::Command, thread};
 
 use image::RgbaImage;
 
 use crate::{
     core::{app::Paths, config::MediaKey, keys::Hotkey},
-    os::{AppIcon, Failure, InstalledApp, Os, Pick, Platform, RunningApp},
+    os::{AppIcon, Failure, InstalledApp, Os, Pick, RunningApp},
 };
 
 pub use apps::FrontAppGuard;
+pub use layout::{Keymap, stroke as current_stroke, watch as watch_keyboard_layout};
 pub use system::{ActivateGuard, InstanceLock, TrayThemeGuard};
 
 pub struct Native;
@@ -50,6 +54,15 @@ impl Native {
         system::trusted()
     }
 
+    pub fn watch_keyboard_layout() {
+        layout::watch();
+    }
+
+    /// Reads ahead what the first shell command would otherwise wait for.
+    pub fn prepare_shell() {
+        thread::spawn(shell::login_path);
+    }
+
     pub fn relaunch_after_exit() -> io::Result<()> {
         system::relaunch_after_exit()
     }
@@ -80,10 +93,6 @@ impl Native {
 }
 
 impl Os for Native {
-    fn platform(&self) -> Platform {
-        Platform::Macos
-    }
-
     fn computer_name(&self) -> String {
         system::computer_name()
     }
@@ -104,8 +113,16 @@ impl Os for Native {
         input::media(key)
     }
 
+    fn mic_muted(&self) -> Option<bool> {
+        mic::muted()
+    }
+
+    fn set_mic_muted(&self, muted: bool) -> Result<(), Failure> {
+        mic::set_muted(muted)
+    }
+
     fn shell(&self, command: &str) -> Command {
-        input::shell(command)
+        shell::command(command)
     }
 
     fn open(&self, target: &str) -> Result<(), Failure> {

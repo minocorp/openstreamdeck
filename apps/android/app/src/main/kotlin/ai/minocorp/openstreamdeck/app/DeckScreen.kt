@@ -27,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,8 +42,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -75,11 +78,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -101,6 +106,7 @@ import kotlinx.coroutines.launch
 
 private val BAR_HEIGHT = 48.dp
 private const val STATUS_DELAY_MS = 1500L
+private const val ANNOUNCEMENT_MS = 2000L
 
 private data class DeckLevelState(
     val id: String?,
@@ -146,6 +152,10 @@ fun DeckScreen(
         DeckSession.State.Offline -> stringResource(R.string.no_network)
         DeckSession.State.Connected, is DeckSession.State.Failed, null -> null
     }
+    val terminalFailure = (snapshot?.state as? DeckSession.State.Failed)?.failure
+    val isOutOfReach = snapshot?.isOutOfReach == true &&
+        (snapshot.state == DeckSession.State.Connecting || snapshot.state == DeckSession.State.Reconnecting)
+    val computerName = session?.computer?.displayName.orEmpty()
 
     val isOffline = snapshot?.state == DeckSession.State.Offline
     var showsStatus by remember { mutableStateOf(false) }
@@ -160,9 +170,9 @@ fun DeckScreen(
         showsStatus = true
     }
 
-    val shownStatus = if (showsStatus) statusText else null
+    val shownStatus = if (showsStatus && !isOutOfReach) statusText else null
     val failureText = snapshot?.failureNotice?.let { notice ->
-        val message = notice.message?.takeIf { it.isNotBlank() } ?: return@let null
+        val message = notice.failure.message()?.takeIf { it.isNotBlank() } ?: return@let null
         if (notice.title.isBlank()) message else "${notice.title} · $message"
     }
     val announcedProfile = snapshot?.announcedProfile
@@ -223,15 +233,48 @@ fun DeckScreen(
             )
         }
 
-        val terminalFailure = (snapshot?.state as? DeckSession.State.Failed)?.failure
-        if (terminalFailure == DeckSession.Failure.TokenInvalid || terminalFailure == DeckSession.Failure.Incompatible) {
-            DeckFailureOverlay(
-                failure = terminalFailure,
-                computerName = session?.computer?.displayName.orEmpty(),
-                onPairAgain = model::openAddComputer,
-                onTryAgain = model::reconnect,
+        val context = LocalContext.current
+        when {
+            !uiState.localNetworkAllowed -> DeckMessage(
+                icon = Icons.Rounded.WifiOff,
+                title = stringResource(R.string.local_network_needed),
+                message = stringResource(R.string.local_network_description),
+                action = stringResource(R.string.open_settings),
+                onAction = context::openAppSettings,
+            )
+            terminalFailure == DeckSession.Failure.TokenInvalid -> DeckMessage(
+                icon = Icons.Rounded.LinkOff,
+                title = stringResource(R.string.not_paired),
+                message = stringResource(R.string.not_paired_description, computerName),
+                action = stringResource(R.string.pair_again),
+                onAction = model::openAddComputer,
+            )
+            terminalFailure == DeckSession.Failure.Incompatible -> DeckMessage(
+                icon = Icons.Rounded.ArrowCircleDown,
+                title = stringResource(R.string.update_needed),
+                message = stringResource(R.string.update_needed_description, computerName),
+                action = stringResource(R.string.try_again),
+                onAction = model::reconnect,
             )
         }
+
+        AnimatedVisibility(
+            visible = isOutOfReach,
+            enter = fadeIn(tween(250)),
+            exit = fadeOut(tween(250)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                // Clear of the menu button, which sits in the corner.
+                .padding(
+                    start = DeckSpacing.lg,
+                    end = if (usesRail) BAR_HEIGHT + DeckSpacing.lg else DeckSpacing.lg,
+                    bottom = if (usesRail) DeckSpacing.xs else BAR_HEIGHT + DeckSpacing.sm,
+                ),
+        ) {
+            OutOfReachBanner(name = computerName, onPairAgain = model::openAddComputer)
+        }
+
+        ReconnectAnnouncement(snapshot?.state)
 
         Box(
             modifier = Modifier
@@ -277,7 +320,6 @@ private fun DeckPagerContent(
     }
 
     val hasNotice = shownStatus != null || failureText != null || announcedProfile != null
-    val showsTrailingRail = usesRail && pageCount > 1
 
     val pagerArea: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier = modifier) {
@@ -366,12 +408,11 @@ private fun DeckPagerContent(
         }
     }
 
+    // The bar is there even with a single page: it also holds the menu button, which would otherwise sit on a key.
     if (usesRail) {
         Row(modifier = Modifier.fillMaxSize()) {
             pagerArea(Modifier.weight(1f).fillMaxHeight())
-            if (showsTrailingRail) {
-                indicatorBar()
-            }
+            indicatorBar()
         }
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -442,10 +483,15 @@ private fun DeckPageGrid(
                         null -> DeckKeyStatus.Idle
                         DeckSession.PressStatus.Running -> DeckKeyStatus.Running
                         DeckSession.PressStatus.Succeeded -> DeckKeyStatus.Succeeded
-                        is DeckSession.PressStatus.Failed -> DeckKeyStatus.Failed(s.message)
+                        is DeckSession.PressStatus.Failed -> DeckKeyStatus.Failed(s.failure.message())
                     }
                     DeckKey(
                         title = button.title,
+                        untitledName = stringResource(
+                            R.string.untitled_key,
+                            index / grid.columns + 1,
+                            index % grid.columns + 1,
+                        ),
                         icon = icon,
                         background = button.background_color?.let { KeyColor.of(it) },
                         isFolder = button.folder != null,
@@ -474,6 +520,30 @@ private fun DeckNotice(
     announcedProfile: String?,
 ) {
     when {
+        failureText != null -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DeckSpacing.sm),
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(DeckColor.failure),
+                )
+                Text(
+                    text = failureText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         shownStatus != null -> {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -500,30 +570,6 @@ private fun DeckNotice(
                     text = shownStatus,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        failureText != null -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DeckSpacing.sm),
-                modifier = Modifier.semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                },
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(DeckColor.failure),
-                )
-                Text(
-                    text = failureText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -680,36 +726,37 @@ private fun DeckMenuButton(
 }
 
 @Composable
-private fun DeckFailureOverlay(
-    failure: DeckSession.Failure,
-    computerName: String,
-    onPairAgain: () -> Unit,
-    onTryAgain: () -> Unit,
+private fun DeckSession.PressFailure.message(): String? = when (this) {
+    is DeckSession.PressFailure.Reported -> message
+    DeckSession.PressFailure.Unconfirmed -> stringResource(R.string.press_not_confirmed)
+}
+
+@Composable
+private fun DeckMessage(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    action: String,
+    onAction: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(DeckColor.deck)
+            .verticalScroll(rememberScrollState())
             .padding(DeckSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = if (failure == DeckSession.Failure.TokenInvalid) {
-                Icons.Rounded.LinkOff
-            } else {
-                Icons.Rounded.ArrowCircleDown
-            },
+            imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(48.dp),
         )
         Spacer(modifier = Modifier.height(DeckSpacing.lg))
         Text(
-            text = stringResource(
-                if (failure == DeckSession.Failure.TokenInvalid) R.string.not_paired
-                else R.string.update_needed,
-            ),
+            text = title,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
             color = Color.White,
@@ -717,33 +764,76 @@ private fun DeckFailureOverlay(
         )
         Spacer(modifier = Modifier.height(DeckSpacing.sm))
         Text(
-            text = stringResource(
-                if (failure == DeckSession.Failure.TokenInvalid) R.string.not_paired_description
-                else R.string.update_needed_description,
-                computerName,
-            ),
+            text = message,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 340.dp),
         )
         Spacer(modifier = Modifier.height(DeckSpacing.xl))
-        if (failure == DeckSession.Failure.TokenInvalid) {
-            Button(
-                onClick = onPairAgain,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Text(stringResource(R.string.pair_again))
-            }
-        } else {
-            Button(
-                onClick = onTryAgain,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Text(stringResource(R.string.try_again))
-            }
+        Button(
+            onClick = onAction,
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        ) {
+            Text(action)
         }
+    }
+}
+
+@Composable
+private fun OutOfReachBanner(name: String, onPairAgain: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    FlowRow(
+        modifier = Modifier
+            .clip(shape)
+            .background(Color(0xF21C1C1E))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
+            .padding(horizontal = DeckSpacing.lg, vertical = DeckSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(DeckSpacing.lg, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(DeckSpacing.sm),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Text(
+                text = stringResource(R.string.cant_reach, name),
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+            )
+            Text(
+                text = stringResource(R.string.cant_reach_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(onClick = onPairAgain, shape = CircleShape) {
+            Text(stringResource(R.string.pair_again))
+        }
+    }
+}
+
+/** Says "Connected" to a screen reader when a lost connection comes back, which the screen shows only by colour. */
+@Composable
+private fun ReconnectAnnouncement(state: DeckSession.State?) {
+    var lost by remember { mutableStateOf(false) }
+    var announcing by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        announcing = lost && state == DeckSession.State.Connected
+        lost = state == DeckSession.State.Reconnecting || (lost && state != DeckSession.State.Connected)
+        if (announcing) {
+            delay(ANNOUNCEMENT_MS)
+            announcing = false
+        }
+    }
+    if (announcing) {
+        val label = stringResource(R.string.connected)
+        Box(
+            modifier = Modifier
+                .size(1.dp)
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = label
+                },
+        )
     }
 }

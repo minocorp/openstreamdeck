@@ -51,6 +51,16 @@
         }
       }
     },
+    "Button, row %lld, column %lld": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld행 %2$lld열 버튼"
+          }
+        }
+      }
+    },
     "Camera Access Needed": {
       "localizations": {
         "ko": {
@@ -71,12 +81,32 @@
         }
       }
     },
+    "Can't reach %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 연결할 수 없어요"
+          }
+        }
+      }
+    },
     "Cancel": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "취소"
+          }
+        }
+      }
+    },
+    "Check that it's awake and on the same network": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "컴퓨터가 켜져 있고 같은 네트워크에 있는지 확인해 주세요"
           }
         }
       }
@@ -281,32 +311,22 @@
         }
       }
     },
+    "Not confirmed": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "확인 안 됨"
+          }
+        }
+      }
+    },
     "Not Paired": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "연결이 해제됨"
-          }
-        }
-      }
-    },
-    "Open Settings": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "설정 열기"
-          }
-        }
-      }
-    },
-    "Open Source Licenses": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오픈 소스 라이선스"
           }
         }
       }
@@ -321,12 +341,22 @@
         }
       }
     },
+    "Open Settings": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정 열기"
+          }
+        }
+      }
+    },
     "Pair Again": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "다시 연결"
+            "value": "다시 페어링"
           }
         }
       }
@@ -431,12 +461,12 @@
         }
       }
     },
-    "The screen stays on while the deck is open. Your device name appears in OpenStreamDeck on your computer.": {
+    "The screen stays on while your computer is connected. Your device name appears in OpenStreamDeck on your computer.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "덱이 열려 있는 동안 화면이 꺼지지 않아요. 기기 이름은 컴퓨터의 OpenStreamDeck에 표시돼요."
+            "value": "컴퓨터에 연결되어 있는 동안 화면이 꺼지지 않아요. 기기 이름은 컴퓨터의 OpenStreamDeck에 표시돼요."
           }
         }
       }

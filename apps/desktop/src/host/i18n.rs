@@ -1,4 +1,4 @@
-use crate::os::Platform;
+use crate::{core::config::MediaKey, os::Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -23,6 +23,53 @@ impl Lang {
 
     pub fn default_profile(self) -> &'static str {
         self.pick("Default", "기본")
+    }
+
+    pub fn folder(self) -> &'static str {
+        self.pick("Folder", "폴더")
+    }
+
+    pub fn open(self) -> &'static str {
+        self.pick("Open", "열기")
+    }
+
+    pub fn type_text(self) -> &'static str {
+        self.pick("Type Text", "텍스트 입력")
+    }
+
+    pub fn shortcut(self) -> &'static str {
+        self.pick("Shortcut", "단축어")
+    }
+
+    pub fn shell(self) -> &'static str {
+        self.pick("Command", "명령")
+    }
+
+    pub fn mic_on(self) -> &'static str {
+        self.pick("Mic On", "마이크 켜짐")
+    }
+
+    pub fn mic_off(self) -> &'static str {
+        self.pick("Mic Off", "마이크 꺼짐")
+    }
+
+    pub fn steps(self, count: usize) -> String {
+        match (self, count) {
+            (Lang::En, 1) => "1 Step".into(),
+            (Lang::En, _) => format!("{count} Steps"),
+            (Lang::Ko, _) => format!("동작 {count}개"),
+        }
+    }
+
+    pub fn media(self, key: MediaKey) -> &'static str {
+        match key {
+            MediaKey::PlayPause => self.pick("Play/Pause", "재생/일시정지"),
+            MediaKey::NextTrack => self.pick("Next Track", "다음 곡"),
+            MediaKey::PreviousTrack => self.pick("Previous Track", "이전 곡"),
+            MediaKey::VolumeUp => self.pick("Volume Up", "볼륨 높이기"),
+            MediaKey::VolumeDown => self.pick("Volume Down", "볼륨 낮추기"),
+            MediaKey::Mute => self.pick("Mute", "음소거"),
+        }
     }
 
     pub fn button_not_found(self) -> &'static str {
@@ -57,8 +104,15 @@ impl Lang {
         self.pick("Could not start", "실행하지 못함")
     }
 
-    pub fn timed_out(self) -> &'static str {
-        self.pick("Timed out", "시간이 초과됨")
+    pub fn no_microphone(self) -> &'static str {
+        self.pick("No microphone", "마이크가 없음")
+    }
+
+    pub fn step_failed(self, step: usize, message: &str) -> String {
+        match self {
+            Lang::En => format!("Step {step}: {message}"),
+            Lang::Ko => format!("{step}번째 동작: {message}"),
+        }
     }
 
     pub fn could_not_open(self) -> &'static str {
@@ -132,6 +186,21 @@ impl Lang {
             Lang::En => format!("Could not complete the update.\n\n{detail}"),
             Lang::Ko => format!("업데이트를 완료하지 못했습니다.\n\n{detail}"),
         }
+    }
+
+    pub fn update_not_installed(self, wanted: &str, current: &str) -> String {
+        match self {
+            Lang::En => format!(
+                "OpenStreamDeck {wanted} could not be installed, so this is still {current}.\n\nOpen the download page?"
+            ),
+            Lang::Ko => format!(
+                "OpenStreamDeck {wanted} 버전을 설치하지 못해 {current} 버전을 계속 사용합니다.\n\n다운로드 페이지를 열까요?"
+            ),
+        }
+    }
+
+    pub fn licenses(self) -> &'static str {
+        self.pick("Open Source Licenses", "오픈소스 라이선스")
     }
 
     pub fn quit(self) -> &'static str {

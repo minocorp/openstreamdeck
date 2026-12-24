@@ -1,3 +1,6 @@
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod manifest;
 pub mod version;
 
 #[cfg(target_os = "macos")]

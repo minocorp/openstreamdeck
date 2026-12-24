@@ -103,13 +103,14 @@ fun AddComputerScreen(
     var foreignCode by remember { mutableStateOf(false) }
     var foreignTrigger by remember { mutableIntStateOf(0) }
 
+    val isBlocked = uiState.pairingLink != null && !uiState.localNetworkAllowed
     val failure = if (uiState.pairingLink != null) {
         (snapshot?.state as? DeckSession.State.Failed)?.failure
     } else {
         null
     }
-    val isConnecting = uiState.pairingLink != null && failure == null
-    val isScanning = uiState.pairingLink == null && !uiState.didPair
+    val isConnecting = uiState.pairingLink != null && failure == null && !isBlocked
+    val isScanning = uiState.isScanning
 
     BackHandler { model.closeOverlay() }
 
@@ -151,7 +152,7 @@ fun AddComputerScreen(
 
     val targetFrameColor = when {
         uiState.didPair -> DeckColor.success
-        failure != null -> DeckColor.failure
+        failure != null || isBlocked -> DeckColor.failure
         isConnecting -> Color(0xFFFFD60A)
         foreignCode -> DeckColor.warning
         else -> Color.White
@@ -174,6 +175,7 @@ fun AddComputerScreen(
     }
 
     val headline = when {
+        isBlocked -> stringResource(R.string.local_network_needed)
         failure != null -> stringResource(R.string.couldnt_connect)
         uiState.didPair -> stringResource(R.string.connected)
         isConnecting -> stringResource(R.string.connecting_ellipsis)
@@ -182,7 +184,11 @@ fun AddComputerScreen(
     }
 
     val detail = when (failure) {
-        null -> stringResource(R.string.scan_code_detail)
+        null -> if (isBlocked) {
+            stringResource(R.string.local_network_description)
+        } else {
+            stringResource(R.string.scan_code_detail)
+        }
         DeckSession.Failure.Unreachable -> stringResource(R.string.error_unreachable)
         DeckSession.Failure.Incompatible -> stringResource(R.string.error_incompatible)
         DeckSession.Failure.PairingCodeInvalid, DeckSession.Failure.TokenInvalid ->
@@ -302,10 +308,19 @@ fun AddComputerScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = textAlign,
-                modifier = Modifier.alpha(if (isScanning || failure != null) 1f else 0f),
+                modifier = Modifier.alpha(if (isScanning || isBlocked || failure != null) 1f else 0f),
             )
             Box(modifier = Modifier.padding(top = DeckSpacing.sm)) {
                 when {
+                    isBlocked -> {
+                        Button(
+                            onClick = context::openAppSettings,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                        ) {
+                            Text(stringResource(R.string.open_settings))
+                        }
+                    }
                     failure != null -> {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(DeckSpacing.sm),

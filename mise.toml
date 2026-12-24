@@ -4,10 +4,10 @@ node = "26.15.1"
 pnpm = "12.29.0"
 protoc = "37.0"
 buf = "1.76.0"
-"spm:apple/swift-protobuf" = "1.44.0"
-xcodegen = "2.49.1"
+"spm:apple/swift-protobuf" = { version = "1.44.0", os = ["macos"] }
+xcodegen = { version = "2.49.1", os = ["macos"] }
 actionlint = "1.7.12"
-"github:sparkle-project/Sparkle" = { version = "2.11.0", asset_pattern = "Sparkle-*.tar.xz", bin_path = "bin" }
+"github:sparkle-project/Sparkle" = { version = "2.11.0", asset_pattern = "Sparkle-*.tar.xz", bin_path = "bin", os = ["macos"] }
 java = "temurin-21.0.13.1+2.0.LTS"
 
 [tasks."protocol:lint"]
@@ -103,13 +103,16 @@ run = [
 ]
 
 [tasks."ios:build"]
-description = "Build the iOS app and the DeckUI catalog for the simulator"
+description = "Build the iOS app for the simulator"
 dir = "apps/ios"
 depends = ["ios:generate"]
-run = [
-  "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build",
-  "xcodebuild -project OpenStreamDeck.xcodeproj -scheme DeckUICatalog -destination 'generic/platform=iOS Simulator' build",
-]
+run = "xcodebuild -project OpenStreamDeck.xcodeproj -scheme OpenStreamDeck -destination 'generic/platform=iOS Simulator' build"
+
+[tasks."ios:live"]
+description = "Run DeckKit's live tests against a throwaway desktop"
+dir = "apps/ios"
+depends = ["ios:generate"]
+run = "../desktop/scripts/with-desktop.sh swift test --package-path DeckKit --filter LiveDesktopTests"
 
 [tasks."ios:archive"]
 description = "Archive the iOS app for the App Store; needs the Apple Distribution certificate and the App Store profile"
@@ -142,6 +145,16 @@ run = "./gradlew :app:assembleDebug"
 description = "Build the signed release Android APK; requires ANDROID_KEYSTORE_* env vars for release signing"
 dir = "apps/android"
 run = "./gradlew :app:assembleRelease"
+
+[tasks."android:live"]
+description = "Run deck-kit's live tests against a throwaway desktop"
+dir = "apps/android"
+run = "../desktop/scripts/with-desktop.sh ./gradlew :deck-kit:test --tests '*LiveDesktopTest' --rerun"
+
+[tasks."android:bundle"]
+description = "Build the Android App Bundle for Google Play; signed like android:release"
+dir = "apps/android"
+run = "./gradlew :app:bundleRelease"
 
 [tasks."android:e2e"]
 description = "Drive the Android app on a connected device/emulator against a desktop whose editor link is in OPENSTREAMDECK_EDITOR"

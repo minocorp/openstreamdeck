@@ -44,12 +44,11 @@ struct SettingsView: View {
                 } header: {
                     Text("Deck")
                 } footer: {
-                    Text("The screen stays on while the deck is open. Your device name appears in OpenStreamDeck on your computer.")
+                    Text("The screen stays on while your computer is connected. Your device name appears in OpenStreamDeck on your computer.")
                 }
 
                 Section {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    NavigationLink("Open Source Licenses") { LicensesView() }
                 }
             }
             .navigationTitle("Settings")
@@ -136,19 +135,5 @@ struct ComputerDetailView: View {
                 Text(computer.displayName)
             }
         }
-    }
-}
-
-struct LicensesView: View {
-    var body: some View {
-        List {
-            LabeledContent {
-                Text(verbatim: "Apache-2.0")
-            } label: {
-                Text(verbatim: "SwiftProtobuf")
-            }
-        }
-        .navigationTitle("Open Source Licenses")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

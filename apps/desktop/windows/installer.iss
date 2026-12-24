@@ -25,7 +25,6 @@ UninstallDisplayIcon={app}\OpenStreamDeck.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-AppMutex=Local\ai.minocorp.openstreamdeck.running
 CloseApplications=force
 RestartApplications=no
 #if AppArch == "arm64"
@@ -42,6 +41,7 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "OpenStreamDeck.exe"; Flags: ignoreversion
+Source: "..\target\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\OpenStreamDeck"; Filename: "{app}\OpenStreamDeck.exe"
@@ -50,11 +50,10 @@ Name: "{autoprograms}\OpenStreamDeck"; Filename: "{app}\OpenStreamDeck.exe"
 ; Clean up the login startup entry if the user enabled "Open at Login" before uninstalling.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "OpenStreamDeck"; Flags: uninsdeletevalue
 
-[UninstallDelete]
-; Clean up legacy WebView2 user-data folder if an earlier version created it next to the executable.
-Type: filesandordirs; Name: "{app}\OpenStreamDeck.exe.WebView2"
-
 [Run]
 Filename: "{app}\OpenStreamDeck.exe"; Description: "{cm:LaunchProgram,OpenStreamDeck}"; Flags: nowait postinstall skipifsilent
 ; Relaunch automatically after a silent self-update.
 Filename: "{app}\OpenStreamDeck.exe"; Flags: nowait skipifnotsilent
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im OpenStreamDeck.exe"; Flags: runhidden; RunOnceId: "Quit"

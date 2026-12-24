@@ -8,7 +8,6 @@ struct DeckView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pages: [String: Int] = [:]
-    @State private var lastDepth = 1
     @State private var navigatingDeeper = true
     @AppStorage("gridColumns") private var lastColumns = DeckSession.Grid.standard.columns
     @AppStorage("gridRows") private var lastRows = DeckSession.Grid.standard.rows
@@ -21,6 +20,8 @@ struct DeckView: View {
     private var desiredOrientation: UIInterfaceOrientationMask {
         model.sheet == nil ? Orientation.mask(for: grid) : .allButUpsideDown
     }
+
+    private var isOutOfReach: Bool { session?.isOutOfReach == true && session?.state != .offline }
 
     private var levelTransition: AnyTransition {
         guard !reduceMotion else { return .opacity }
@@ -49,7 +50,6 @@ struct DeckView: View {
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.22), value: top?.id)
         .onChange(of: levels.count) { oldCount, newCount in
             navigatingDeeper = newCount >= oldCount
-            lastDepth = newCount
         }
         .onChange(of: grid, initial: true) { _, grid in
             lastColumns = grid.columns
@@ -70,6 +70,13 @@ struct DeckView: View {
                 DeckFailure(failure: failure, name: session?.computer.displayName ?? "")
             }
         }
+        .overlay(alignment: .bottom) {
+            if let session, isOutOfReach {
+                OutOfReachBanner(name: session.computer.displayName)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: isOutOfReach)
         .overlay(alignment: .bottomTrailing) {
             DeckMenu()
                 .frame(width: DeckPager.barHeight, height: DeckPager.barHeight)
@@ -90,6 +97,11 @@ struct DeckView: View {
         .defersSystemGestures(on: .bottom)
         .onChange(of: session?.announcedProfile) { _, name in
             if let name { AccessibilityNotification.Announcement(String(localized: "\(name) Profile")).post() }
+        }
+        .onChange(of: isOutOfReach) { _, outOfReach in
+            if outOfReach, let session {
+                AccessibilityNotification.Announcement(String(localized: "Can't reach \(session.computer.displayName)")).post()
+            }
         }
         .onChange(of: session?.state) { previous, current in
             if previous == .reconnecting && current == .connected {
@@ -140,7 +152,6 @@ struct DeckPager: View {
     private var current: Int { min(max(page, 0), count - 1) }
     private var usesRail: Bool { verticalSizeClass == .compact }
     private var isCompact: Bool { verticalSizeClass == .compact || horizontalSizeClass == .compact }
-    private var showsTrailingRail: Bool { usesRail && count > 1 }
     private var gridSpacing: CGFloat { DeckGridMetrics.spacing(columns: grid.columns, rows: grid.rows, compact: isCompact) }
     private var edgePadding: CGFloat { min(gridSpacing, DeckSpacing.md) }
 
@@ -151,8 +162,11 @@ struct DeckPager: View {
                 let width = proxy.size.width
                 HStack(spacing: 0) {
                     ForEach(0..<count, id: \.self) { index in
+                        // Clipping hides the other pages but does not stop them from taking touches.
                         gridView(index < pages.count ? pages[index].buttons : [])
                             .frame(width: width, height: proxy.size.height)
+                            .allowsHitTesting(index == current)
+                            .accessibilityHidden(index != current)
                     }
                 }
                 .offset(x: -CGFloat(current) * width + dragState.offset)
@@ -160,35 +174,34 @@ struct DeckPager: View {
             }
             .clipped()
             .environment(\.deckIsPaging, dragState.isDragging)
-            .overlay(alignment: .top) { railNotice }
+            .overlay(alignment: .bottom) { railNotice }
 
-            if !usesRail || showsTrailingRail {
-                ZStack {
-                    if hasNotice && !usesRail {
-                        notice
-                            .transition(.opacity)
-                    } else if count > 1 {
-                        PageControl(
-                            count: count,
-                            current: Binding(
-                                get: { current },
-                                set: { newValue in withAnimation(.snappy) { page = newValue } }
-                            ),
-                            direction: usesRail ? .topToBottom : .leftToRight
-                        )
-                        .transition(.asymmetric(
-                            insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.25)),
-                            removal: .opacity.animation(.easeIn(duration: 0.1))
-                        ))
-                    }
+            // Also holds the menu button, which would otherwise sit on a key.
+            ZStack {
+                if hasNotice && !usesRail {
+                    notice
+                        .transition(.opacity)
+                } else if count > 1 {
+                    PageControl(
+                        count: count,
+                        current: Binding(
+                            get: { current },
+                            set: { newValue in withAnimation(.snappy) { page = newValue } }
+                        ),
+                        direction: usesRail ? .topToBottom : .leftToRight
+                    )
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.25)),
+                        removal: .opacity.animation(.easeIn(duration: 0.1))
+                    ))
                 }
-                .lineLimit(1)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .padding(usesRail ? .vertical : .horizontal, Self.barHeight)
-                .frame(width: usesRail ? Self.barHeight : nil, height: usesRail ? nil : Self.barHeight)
-                .padding(.trailing, usesRail ? DeckSpacing.sm : 0)
-                .animation(.easeInOut(duration: 0.2), value: noticeKey)
             }
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(usesRail ? .vertical : .horizontal, Self.barHeight)
+            .frame(maxWidth: usesRail ? Self.barHeight : .infinity, maxHeight: usesRail ? .infinity : Self.barHeight)
+            .padding(.trailing, usesRail ? DeckSpacing.sm : 0)
+            .animation(.easeInOut(duration: 0.2), value: noticeKey)
         }
         .background(DeckColor.deck)
         .onChange(of: count) { _, newCount in
@@ -201,7 +214,6 @@ struct DeckPager: View {
                 showsStatus = true
                 return
             }
-            _ = statusText
             try? await Task.sleep(for: Self.statusDelay)
             showsStatus = !Task.isCancelled
         }
@@ -223,10 +235,14 @@ struct DeckPager: View {
         }
     }
 
-    private var shownStatus: String? { showsStatus ? statusText : nil }
+    private var shownStatus: String? {
+        guard showsStatus else { return nil }
+        if session?.isOutOfReach == true && session?.state != .offline { return nil }
+        return statusText
+    }
 
     private var failureText: String? {
-        guard let notice = session?.failureNotice, let message = notice.message, !message.isEmpty else { return nil }
+        guard let notice = session?.failureNotice, let message = notice.failure.message, !message.isEmpty else { return nil }
         if notice.title.isEmpty { return message }
         return "\(notice.title) · \(message)"
     }
@@ -235,9 +251,7 @@ struct DeckPager: View {
     private var noticeKey: [String?] { [shownStatus, failureText, session?.announcedProfile] }
 
     @ViewBuilder private var notice: some View {
-        if let status = shownStatus {
-            StatusLine(text: status, showsSpinner: session?.state != .offline)
-        } else if let failureText {
+        if let failureText {
             HStack(spacing: DeckSpacing.xs) {
                 Circle()
                     .fill(DeckColor.failure)
@@ -247,6 +261,8 @@ struct DeckPager: View {
                     .foregroundStyle(.primary)
             }
             .accessibilityElement(children: .combine)
+        } else if let status = shownStatus {
+            StatusLine(text: status, showsSpinner: session?.state != .offline)
         } else if let profile = session?.announcedProfile {
             Text("\(profile) Profile")
                 .font(.footnote.weight(.semibold))
@@ -261,11 +277,11 @@ struct DeckPager: View {
                     .lineLimit(1)
                     .padding(.horizontal, DeckSpacing.lg)
                     .padding(.vertical, DeckSpacing.sm)
-                    .glassEffect(.regular, in: .capsule)
+                    .deckGlass(in: Capsule())
                     .transition(.opacity)
             }
         }
-        .padding(.top, DeckSpacing.sm)
+        .padding(.bottom, DeckSpacing.xs)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.2), value: noticeKey)
@@ -281,7 +297,7 @@ struct DeckPager: View {
                     }
                 } else if let button = cells[index] {
                     if let session {
-                        KeyCell(button: button, session: session)
+                        KeyCell(button: button, row: index / grid.columns + 1, column: index % grid.columns + 1, session: session)
                     }
                 } else {
                     DeckEmptyKey()
@@ -327,8 +343,19 @@ extension EnvironmentValues {
     @Entry var deckIsPaging: Bool = false
 }
 
+extension DeckSession.PressFailure {
+    var message: String? {
+        switch self {
+        case .reported(let message): message
+        case .unconfirmed: String(localized: "Not confirmed")
+        }
+    }
+}
+
 struct KeyCell: View {
     let button: DeckButton
+    let row: Int
+    let column: Int
     let session: DeckSession
     @Environment(\.deckIsPaging) private var isPaging
 
@@ -338,7 +365,8 @@ struct KeyCell: View {
             icon: icon,
             background: button.hasBackgroundColor ? KeyColor(rgb: button.backgroundColor) : nil,
             isFolder: button.hasFolder,
-            status: status
+            status: status,
+            untitledName: String(localized: "Button, row \(row), column \(column)")
         ) {
             guard !isPaging else { return }
             if button.hasFolder {
@@ -360,7 +388,7 @@ struct KeyCell: View {
         case nil: .idle
         case .running: .running
         case .succeeded: .succeeded
-        case .failed(let message): .failed(message)
+        case .failed(let failure): .failed(failure.message)
         }
     }
 }
@@ -394,6 +422,47 @@ struct StatusLine: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct OutOfReachBanner: View {
+    let name: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var isShort: Bool { verticalSizeClass == .compact }
+
+    var body: some View {
+        // A short screen has its room beside the text, not below it.
+        let layout = isShort
+            ? AnyLayout(HStackLayout(spacing: DeckSpacing.lg))
+            : AnyLayout(VStackLayout(spacing: DeckSpacing.sm))
+        layout {
+            text
+            Button("Pair Again") { model.sheet = .add }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+        }
+        .padding(.horizontal, DeckSpacing.lg)
+        .padding(.vertical, DeckSpacing.md)
+        .deckGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // A short screen has no room for larger text below the top row of keys.
+        .dynamicTypeSize(...(isShort ? DynamicTypeSize.xLarge : .accessibility2))
+        .padding(.horizontal, DeckSpacing.lg)
+        .padding(.bottom, isShort ? DeckSpacing.xs : DeckPager.barHeight + DeckSpacing.sm)
+        .padding(.trailing, isShort ? DeckPager.barHeight : 0)
+    }
+
+    private var text: some View {
+        VStack(alignment: isShort ? .leading : .center, spacing: 2) {
+            Text("Can't reach \(name)")
+                .font(.subheadline.weight(.semibold))
+            Text("Check that it's awake and on the same network")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(isShort ? .leading : .center)
         .accessibilityElement(children: .combine)
     }
 }
@@ -521,7 +590,7 @@ struct DeckMenu: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .deckGlass(in: Circle(), interactive: true)
         }
         .accessibilityLabel("Menu")
     }

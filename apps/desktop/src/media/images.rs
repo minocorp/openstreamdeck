@@ -3,8 +3,11 @@ use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
 };
 
 use bytes::Bytes;
@@ -18,10 +21,10 @@ use sha2::{Digest, Sha256};
 use crate::{
     core::{
         app::for_each_button,
-        config::{Action, Button, Config, Icon},
+        config::{Action, Config, Icon},
         fs::{expand_home, is_safe_relative_path, is_url},
     },
-    media::{contrast, icons},
+    media::{contrast, face::Face, icons},
     os::Os,
 };
 
@@ -34,7 +37,6 @@ pub const KEY_COLOR: u32 = 0x1F1F1F;
 const JPEG_QUALITY: u8 = 85;
 const MAX_DECODE_SIDE: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
-const GC_UPLOAD_GRACE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -56,15 +58,15 @@ pub enum Source {
 }
 
 impl Source {
-    pub fn of(button: &Button, root: &Path) -> Option<Source> {
-        let matte = button.background_color.map_or(KEY_COLOR, |color| color.0);
-        match button.icon.as_ref()? {
+    pub fn of(face: &Face, action: Option<&Action>, root: &Path) -> Option<Source> {
+        let matte = face.background_color.map_or(KEY_COLOR, |color| color.0);
+        match face.icon.as_ref()? {
             Icon::Builtin { name } => Some(Source::Builtin {
                 name: name.clone(),
-                color: contrast::glyph_color(button.background_color.map(|color| color.0)),
+                color: contrast::glyph_color(face.background_color.map(|color| color.0)),
             }),
             Icon::Emoji { value } => Some(Source::Emoji(value.clone())),
-            Icon::AppIcon => match &button.action {
+            Icon::AppIcon => match action {
                 Some(Action::Open { target }) if !target.is_empty() && !is_url(target) => {
                     Some(Source::AppIcon { target: expand_home(target).to_string_lossy().into_owned(), matte })
                 }
@@ -91,6 +93,8 @@ pub struct Image {
 pub struct Renderer {
     os: Arc<dyn Os>,
     cache: Mutex<HashMap<Source, Image>>,
+    /// Held while a batch renders, so that another one waiting for the same images finds them done.
+    batch: Mutex<()>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -99,7 +103,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Renderer {
     pub fn new(os: Arc<dyn Os>) -> Renderer {
-        Renderer { os, cache: Mutex::default() }
+        Renderer { os, cache: Mutex::default(), batch: Mutex::default() }
+    }
+
+    /// The images of `sources`, rendered on every core. A source that cannot be drawn has none.
+    pub fn images(&self, sources: &HashSet<Source>) -> HashMap<Source, Image> {
+        let _batch = lock(&self.batch);
+        let sources: Vec<&Source> = sources.iter().collect();
+        let next = AtomicUsize::new(0);
+        let found = Mutex::new(HashMap::new());
+        let workers = thread::available_parallelism().map_or(1, usize::from).min(sources.len());
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    while let Some(&source) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(image) = self.image(source) {
+                            lock(&found).insert(source.clone(), image);
+                        }
+                    }
+                });
+            }
+        });
+        found.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn image(&self, source: &Source) -> Option<Image> {
@@ -125,58 +150,28 @@ impl Renderer {
     pub fn retain(&self, sources: &HashSet<Source>) {
         lock(&self.cache).retain(|source, _| sources.contains(source));
     }
-
-    #[cfg(test)]
-    pub fn refresh(&self) {
-        lock(&self.cache).clear();
-    }
 }
 
 pub fn content_id(bytes: &[u8]) -> String {
     hex::encode(&Sha256::digest(bytes)[..16])
 }
 
-/// Removes unreferenced uploaded images from `images_dir` on startup (and stale ones after config saves).
+/// Removes uploaded pictures the config does not use. Only for startup: until then, undo can bring a key back.
 pub fn gc_unused_images(images_dir: &Path, config: &Config) {
-    gc_unused_images_with_grace(images_dir, config, Duration::ZERO);
-}
-
-pub fn gc_unused_images_after_save(images_dir: &Path, config: &Config) {
-    gc_unused_images_with_grace(images_dir, config, GC_UPLOAD_GRACE);
-}
-
-fn gc_unused_images_with_grace(images_dir: &Path, config: &Config, grace: Duration) {
-    let mut referenced = HashSet::new();
+    let mut used = HashSet::new();
     for_each_button(config, &mut |button| {
-        if let Some(Icon::Image { path, .. }) = &button.icon
-            && let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str())
-        {
-            referenced.insert(name.to_owned());
+        if let Some(Icon::Image { path, .. }) = &button.icon {
+            used.extend(Path::new(path).file_name().and_then(|name| name.to_str()));
         }
     });
     let Ok(entries) = fs::read_dir(images_dir) else {
         return;
     };
-    let now = SystemTime::now();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
-            continue;
+        if path.is_file() && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| !used.contains(name)) {
+            let _ = fs::remove_file(path);
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if referenced.contains(name) || name.contains(".tmp.") {
-            continue;
-        }
-        if !grace.is_zero()
-            && let Ok(meta) = entry.metadata()
-            && let Ok(modified) = meta.modified()
-            && now.duration_since(modified).unwrap_or_default() < grace
-        {
-            continue;
-        }
-        let _ = fs::remove_file(path);
     }
 }
 
@@ -324,11 +319,16 @@ mod tests {
 
     use crate::{
         core::{
-            config::{Color, MediaKey},
+            config::{Button, Color, MediaKey},
             keys::Hotkey,
         },
-        os::{AppIcon, Failure, InstalledApp, RunningApp},
+        host::i18n::Lang,
+        os::{AppIcon, Failure, InstalledApp, Platform, RunningApp},
     };
+
+    fn source_of(button: &Button, root: &Path) -> Option<Source> {
+        Source::of(&Face::of(button, Lang::En, Platform::Macos, false), button.action.as_ref(), root)
+    }
 
     struct Canvas;
 
@@ -400,7 +400,7 @@ mod tests {
     fn builtin_icons_sit_in_the_glyph_box_in_the_glyph_color() {
         let renderer = Renderer::new(Arc::new(Canvas));
         let white = renderer
-            .image(&Source::of(&button(Icon::Builtin { name: "play".into() }, None), Path::new("/")).unwrap())
+            .image(&source_of(&button(Icon::Builtin { name: "play".into() }, None), Path::new("/")).unwrap())
             .unwrap();
         let pixels = decode(&white);
         assert_eq!(pixels.dimensions(), (SIZE, SIZE));
@@ -412,7 +412,7 @@ mod tests {
         assert!(*opaque_rows.last().unwrap() < (SIZE + GLYPH) / 2);
 
         let yellow = renderer
-            .image(&Source::of(&button(Icon::Builtin { name: "play".into() }, Some(0xFFCC00)), Path::new("/")).unwrap())
+            .image(&source_of(&button(Icon::Builtin { name: "play".into() }, Some(0xFFCC00)), Path::new("/")).unwrap())
             .unwrap();
         assert_eq!(*decode(&yellow).get_pixel(SIZE / 2, SIZE / 2), image::Rgba([0, 0, 0, 255]));
         assert_ne!(white.id, yellow.id);
@@ -427,10 +427,9 @@ mod tests {
         assert_eq!(renderer.image(&source).unwrap(), first);
         assert_eq!(first.id.len(), 32);
         assert_eq!(renderer.find(&first.id).unwrap(), first);
-        renderer.refresh();
-        assert_eq!(renderer.image(&source).unwrap().id, first.id);
         renderer.retain(&HashSet::new());
         assert!(renderer.find(&first.id).is_none());
+        assert_eq!(renderer.image(&source).unwrap().id, first.id);
 
         // Missing files should not be permanently cached as None.
         let file = directory.path().join("later.png");
@@ -457,11 +456,11 @@ mod tests {
     #[test]
     fn app_icons_cover_or_center_according_to_the_os() {
         let mut open = button(Icon::AppIcon, None);
-        assert_eq!(Source::of(&open, Path::new("/")), None);
+        assert_eq!(source_of(&open, Path::new("/")), None);
         open.action = Some(Action::Open { target: "https://example.com".into() });
-        assert_eq!(Source::of(&open, Path::new("/")), None);
+        assert_eq!(source_of(&open, Path::new("/")), None);
         open.action = Some(Action::Open { target: "/Applications/Safari.app".into() });
-        let source = Source::of(&open, Path::new("/")).unwrap();
+        let source = source_of(&open, Path::new("/")).unwrap();
         assert_eq!(source, Source::AppIcon { target: "/Applications/Safari.app".into(), matte: KEY_COLOR });
 
         let image = Renderer::new(Arc::new(Canvas)).image(&source).unwrap();
@@ -473,8 +472,14 @@ mod tests {
             assert!(near(icon.get_pixel(x, y), [0, 0, 255]), "pixel {x},{y} is {:?}", icon.get_pixel(x, y));
         }
 
+        open.action = Some(Action::Open { target: r"shell:AppsFolder\Some.App!App".into() });
+        assert_eq!(
+            source_of(&open, Path::new("/")),
+            Some(Source::AppIcon { target: r"shell:AppsFolder\Some.App!App".into(), matte: KEY_COLOR })
+        );
+
         open.action = Some(Action::Open { target: r"C:\Apps\Code.exe".into() });
-        let windows_icon = Renderer::new(Arc::new(Canvas)).image(&Source::of(&open, Path::new("/")).unwrap()).unwrap();
+        let windows_icon = Renderer::new(Arc::new(Canvas)).image(&source_of(&open, Path::new("/")).unwrap()).unwrap();
         assert!(!windows_icon.covers);
         assert_eq!(windows_icon.media_type, "image/png");
         let pixels = decode(&windows_icon);
@@ -488,7 +493,7 @@ mod tests {
         RgbaImage::from_pixel(100, 50, image::Rgba([0, 200, 0, 255])).save(directory.path().join("wide.png")).unwrap();
         let renderer = Renderer::new(Arc::new(Canvas));
         let picture = button(Icon::Image { path: "wide.png".into(), fill: false }, None);
-        let source = Source::of(&picture, directory.path()).unwrap();
+        let source = source_of(&picture, directory.path()).unwrap();
         assert_eq!(source, Source::File { path: directory.path().join("wide.png"), cover: None });
         let image = renderer.image(&source).unwrap();
         assert!(!image.covers);
@@ -499,7 +504,7 @@ mod tests {
         assert_eq!(pixels.get_pixel(SIZE / 2, SIZE - 10)[3], 0);
         assert!(renderer.image(&Source::File { path: directory.path().join("missing.png"), cover: None }).is_none());
         assert!(
-            Source::of(&button(Icon::Image { path: "../escape.png".into(), fill: false }, None), directory.path())
+            source_of(&button(Icon::Image { path: "../escape.png".into(), fill: false }, None), directory.path())
                 .is_none()
         );
     }
@@ -520,7 +525,7 @@ mod tests {
         let renderer = Renderer::new(Arc::new(Canvas));
 
         let source =
-            Source::of(&button(Icon::Image { path: "wide.png".into(), fill: true }, None), directory.path()).unwrap();
+            source_of(&button(Icon::Image { path: "wide.png".into(), fill: true }, None), directory.path()).unwrap();
         let image = renderer.image(&source).unwrap();
         assert!(image.covers);
         assert_eq!(image.media_type, "image/jpeg");
@@ -531,7 +536,7 @@ mod tests {
         }
 
         let clear =
-            Source::of(&button(Icon::Image { path: "clear.png".into(), fill: true }, Some(0x6E56CF)), directory.path())
+            source_of(&button(Icon::Image { path: "clear.png".into(), fill: true }, Some(0x6E56CF)), directory.path())
                 .unwrap();
         assert_eq!(clear, Source::File { path: directory.path().join("clear.png"), cover: Some(0x6E56CF) });
         assert!(near(decode(&renderer.image(&clear).unwrap()).get_pixel(SIZE / 2, SIZE / 2), [0x6E, 0x56, 0xCF]));

@@ -2,11 +2,11 @@ import { describe, expect, test } from "vitest";
 import type { Platform } from "@/generated/Platform";
 import { fromEvent, normalize, symbols, tokens } from "@/lib/hotkey";
 
-const press = (
-  code: string,
-  held: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>> = {},
-  platform: Platform = "macos",
-) => fromEvent({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...held }, platform);
+type Held = Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>>;
+
+// `key` is what the layout types for the physical key `code`.
+const press = (key: string, code: string, held: Held = {}, platform: Platform = "macos") =>
+  fromEvent({ key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...held }, platform);
 
 describe("hotkey", () => {
   test("normalizes notation including cross-platform meta modifier", () => {
@@ -22,15 +22,31 @@ describe("hotkey", () => {
     }
   });
 
-  test("records physical keys from keyboard events", () => {
-    expect(press("Digit4", { metaKey: true, shiftKey: true })).toBe("cmd+shift+4");
-    expect(press("KeyE", { metaKey: true }, "windows")).toBe("win+e");
-    expect(press("KeyK", { ctrlKey: true, altKey: true })).toBe("ctrl+alt+k");
-    expect(press("BracketLeft")).toBe("[");
-    expect(press("ArrowLeft", { metaKey: true })).toBe("cmd+left");
-    expect(press("F12")).toBe("f12");
-    expect(press("Space", { metaKey: true })).toBe("cmd+space");
-    expect(press("MetaLeft", { metaKey: true })).toBeNull();
+  test("records keys from keyboard events", () => {
+    expect(press("$", "Digit4", { metaKey: true, shiftKey: true })).toBe("cmd+shift+4");
+    expect(press("e", "KeyE", { metaKey: true }, "windows")).toBe("win+e");
+    expect(press("K", "KeyK", { ctrlKey: true, shiftKey: true })).toBe("ctrl+shift+k");
+    expect(press("[", "BracketLeft")).toBe("[");
+    expect(press("ArrowLeft", "ArrowLeft", { metaKey: true })).toBe("cmd+left");
+    expect(press("F12", "F12")).toBe("f12");
+    expect(press(" ", "Space", { metaKey: true })).toBe("cmd+space");
+    expect(press("Meta", "MetaLeft", { metaKey: true })).toBeNull();
+  });
+
+  test("records the character of the user's layout", () => {
+    // QWERTZ swaps Y and Z; AZERTY has A on the US Q key and a comma on M.
+    expect(press("z", "KeyY", { metaKey: true })).toBe("cmd+z");
+    expect(press("a", "KeyQ", { ctrlKey: true })).toBe("ctrl+a");
+    expect(press(",", "KeyM", { metaKey: true })).toBe("cmd+,");
+  });
+
+  test("records the physical key where the layout's character would be wrong", () => {
+    expect(press("˚", "KeyK", { ctrlKey: true, altKey: true })).toBe("ctrl+alt+k");
+    expect(press("1", "Digit1", { shiftKey: true })).toBe("shift+1");
+    expect(press("&", "Digit1", { metaKey: true })).toBe("cmd+1");
+    expect(press("?", "Slash", { metaKey: true, shiftKey: true })).toBe("cmd+shift+/");
+    expect(press("ㅂ", "KeyQ", { metaKey: true })).toBe("cmd+q");
+    expect(press("Dead", "Backquote")).toBe("`");
   });
 
   test("splits multi-character keys cleanly into keycap tokens", () => {

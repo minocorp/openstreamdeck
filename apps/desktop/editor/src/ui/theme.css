@@ -83,7 +83,7 @@
 /* ============================================================================
    Tier 1 & 2 Tokens: Light Default (Balanced Inset Shell + iOS 0.3.0 DeckUI)
    WCAG AA (>= 4.5:1) verified for foreground, muted-foreground, faint, and warn.
-   Uses explicit media query + [data-theme] for macOS 13+ WKWebView & WebView2.
+   Dark follows the system.
    ============================================================================ */
 :root {
   color-scheme: light;
@@ -144,7 +144,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root {
     color-scheme: dark;
 
     --shell: #0a0a0b;
@@ -190,53 +190,6 @@
     --popover-shadow: 0 16px 40px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(255 255 255 / 0.11);
     --dialog-shadow: 0 24px 64px rgb(0 0 0 / 0.64), 0 0 0 1px rgb(255 255 255 / 0.12);
   }
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --shell: #0a0a0b;
-  --canvas: #121213;
-  --toolbar: #151516;
-  --background: #161617;
-  --popover: #1d1d1f;
-  --field: rgb(255 255 255 / 0.058);
-  --field-hover: rgb(255 255 255 / 0.088);
-  --code: #101011;
-  --dock: rgb(255 255 255 / 0.042);
-  --dock-hover: rgb(255 255 255 / 0.075);
-
-  --secondary: rgb(255 255 255 / 0.055);
-  --accent: rgb(255 255 255 / 0.095);
-  --segment: rgb(255 255 255 / 0.058);
-  --segment-active: rgb(255 255 255 / 0.13);
-
-  --foreground: #f2f2f2;
-  --muted-foreground: #a8a8ad;
-  --faint: #8e8e93;
-
-  --primary: #f2f2f2;
-  --primary-foreground: #111111;
-  --focus: #3b86ff;
-  --focus-soft: rgb(59 134 255 / 0.17);
-
-  --border: rgb(255 255 255 / 0.072);
-  --input: rgb(255 255 255 / 0.11);
-  --input-hover: rgb(255 255 255 / 0.2);
-
-  --destructive: #ff453a;
-  --destructive-soft: rgb(255 69 58 / 0.14);
-  --ok: #30d158;
-  --warn: #ff9f0a;
-
-  --scrollbar-thumb: rgb(255 255 255 / 0.16);
-  --scrollbar-thumb-hover: rgb(255 255 255 / 0.28);
-
-  --control-sheen: inset 0 0.5px 0 rgb(255 255 255 / 0.06);
-  --sheet-shadow: 0 0 0 1px rgb(255 255 255 / 0.075), 0 8px 24px rgb(0 0 0 / 0.35);
-  --deck-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(255 255 255 / 0.09), 0 24px 56px -12px rgb(0 0 0 / 0.72);
-  --popover-shadow: 0 16px 40px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(255 255 255 / 0.11);
-  --dialog-shadow: 0 24px 64px rgb(0 0 0 / 0.64), 0 0 0 1px rgb(255 255 255 / 0.12);
 }
 
 @layer base {

@@ -29,6 +29,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 sealed interface AppOverlay {
     data object None : AppOverlay
@@ -57,6 +60,8 @@ data class AppUiState(
     val overlay: AppOverlay = AppOverlay.None,
     val keepAwake: Boolean = true,
     val hapticsEnabled: Boolean = true,
+    /** Android 17 and later keep apps off the local network until the user allows it. */
+    val localNetworkAllowed: Boolean = true,
     val customDeviceName: String = "",
     val defaultDeviceName: String = "",
     val lastGrid: DeckSession.Grid = DeckSession.Grid.Standard,
@@ -66,6 +71,10 @@ data class AppUiState(
 
     val effectiveDeviceName: String
         get() = customDeviceName.trim().ifEmpty { defaultDeviceName }
+
+    /** The camera looks for a code only while its screen is the one being shown, not while it leaves. */
+    val isScanning: Boolean
+        get() = overlay == AppOverlay.AddComputer && pairingLink == null && !didPair
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -78,12 +87,13 @@ class AppModel(
     private val networkMonitor: NetworkMonitor = NetworkMonitor.AlwaysOnline,
     private val imageDecoder: ImageDecoder = ImageDecoder.Android,
     private val decodeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val isLocalNetworkAllowed: () -> Boolean = { true },
     private val sessionFactory: (
         computer: Computer,
         credential: DeckSession.Credential,
         deviceName: String,
         initialSnapshot: ShowProfile?,
-        onWelcome: (Welcome) -> Unit,
+        onWelcome: (Computer, Welcome) -> Unit,
     ) -> DeckSession = { computer, credential, deviceName, initialSnapshot, onWelcome ->
         DeckSession(
             computer = computer,
@@ -100,7 +110,9 @@ class AppModel(
 ) {
     private val defaultName: String = deviceNameProvider.deviceName()
 
-    private val _uiState = MutableStateFlow(AppUiState(defaultDeviceName = defaultName))
+    private val _uiState = MutableStateFlow(
+        AppUiState(defaultDeviceName = defaultName, localNetworkAllowed = isLocalNetworkAllowed()),
+    )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     private val _session = MutableStateFlow<DeckSession?>(null)
@@ -133,6 +145,7 @@ class AppModel(
 
     private var isActive: Boolean = false
     private var dismissAfterPairJob: Job? = null
+    private var connectJob: Job? = null
     private var pendingDeepLink: PairingLink? = null
 
     init {
@@ -145,7 +158,11 @@ class AppModel(
         scope.launch {
             val persisted = store.loadState()
             val validIds = persisted.computers.map { it.id }.toSet()
-            store.removeTokensExcept(validIds)
+            // Left for the next launch if the token key is unavailable for a moment.
+            try {
+                store.removeTokensExcept(validIds)
+            } catch (_: IOException) {
+            }
             snapshotStore.retain(validIds)
             _uiState.update {
                 it.copy(
@@ -219,14 +236,30 @@ class AppModel(
                 pairingLink = link,
             )
         }
+        connectJob?.cancel()
         replaceSession(
-            sessionFactory(
-                computer,
-                DeckSession.Credential.PairingCode(link.code),
-                _uiState.value.effectiveDeviceName,
-                null,
-            ) { welcome -> welcomed(computer, welcome) }
+            if (_uiState.value.localNetworkAllowed) {
+                sessionFactory(
+                    computer,
+                    DeckSession.Credential.PairingCode(link.code),
+                    _uiState.value.effectiveDeviceName,
+                    null,
+                    ::welcomed,
+                )
+            } else {
+                null
+            },
         )
+    }
+
+    /** Call when the permission may have changed: after asking for it, and on returning from Settings. */
+    fun refreshLocalNetwork() {
+        val allowed = isLocalNetworkAllowed()
+        if (allowed == _uiState.value.localNetworkAllowed) return
+        _uiState.update { it.copy(localNetworkAllowed = allowed) }
+        if (!_uiState.value.loaded) return
+        val link = _uiState.value.pairingLink
+        if (link != null) pair(link) else connect()
     }
 
     fun retryPairing() {
@@ -278,7 +311,7 @@ class AppModel(
             )
         }
         scope.launch {
-            store.removeToken(id)
+            retryingStorage { store.removeToken(id) }
             snapshotStore.remove(id)
             requestPersist()
         }
@@ -328,13 +361,14 @@ class AppModel(
     }
 
     private fun connect() {
+        connectJob?.cancel()
         val computer = _uiState.value.current
-        if (computer == null) {
+        if (computer == null || !_uiState.value.localNetworkAllowed) {
             replaceSession(null)
             return
         }
-        scope.launch {
-            val token = store.tokenFor(computer.id).orEmpty()
+        connectJob = scope.launch {
+            val token = retryingStorage { store.tokenFor(computer.id) }.orEmpty()
             val cachedSnapshot = snapshotStore.load(computer.id)
             // Bail if user already switched computers or started pairing while reading storage.
             if (_uiState.value.currentId != computer.id || _uiState.value.pairingLink != null) return@launch
@@ -344,7 +378,8 @@ class AppModel(
                     DeckSession.Credential.Token(token),
                     _uiState.value.effectiveDeviceName,
                     cachedSnapshot,
-                ) { welcome -> welcomed(computer, welcome) }
+                    ::welcomed,
+                )
             )
         }
     }
@@ -357,8 +392,7 @@ class AppModel(
         }
     }
 
-    private fun welcomed(original: Computer, welcome: Welcome) {
-        val updatedComputer = original.copy(name = welcome.desktop_name)
+    private fun welcomed(updatedComputer: Computer, welcome: Welcome) {
         val wasPairing = _uiState.value.pairingLink != null
 
         _uiState.update { state ->
@@ -373,11 +407,9 @@ class AppModel(
             )
         }
 
-        scope.launch {
-            if (welcome.issued_token.isNotEmpty()) {
-                store.setToken(updatedComputer.id, welcome.issued_token)
-            }
-            requestPersist()
+        requestPersist()
+        if (welcome.issued_token.isNotEmpty()) {
+            scope.launch { retryingStorage { store.setToken(updatedComputer.id, welcome.issued_token) } }
         }
 
         if (wasPairing) {
@@ -385,8 +417,21 @@ class AppModel(
             dismissAfterPairJob = scope.launch {
                 delay(800)
                 if (_uiState.value.didPair) {
-                    _uiState.update { it.copy(overlay = AppOverlay.None, didPair = false) }
+                    _uiState.update { it.copy(overlay = AppOverlay.None) }
                 }
+            }
+        }
+    }
+
+    /** The tokens stay unreadable for as long as the Keystore fails, which passes. */
+    private suspend fun <T> retryingStorage(block: suspend () -> T): T {
+        var wait = 500.milliseconds
+        while (true) {
+            try {
+                return block()
+            } catch (_: IOException) {
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(30.seconds)
             }
         }
     }

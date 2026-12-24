@@ -3,31 +3,34 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
-  pointerWithin,
   useSensor,
   useSensors,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { SquaresFourIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { InfoIcon, SquaresFourIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { cn } from "cn";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClipboard } from "@/app/useClipboard";
 import { useEditorEvents } from "@/app/useEditorEvents";
 import { useEditorShortcuts } from "@/app/useEditorShortcuts";
 import { useNativeDrop } from "@/app/useNativeDrop";
-import { useTheme } from "@/app/useTheme";
+import { useTitlebarTheme } from "@/app/useTitlebarTheme";
 import { Sidebar, type ActiveDrag } from "@/features/chrome/Sidebar";
 import { TopBar } from "@/features/chrome/TopBar";
 import { Deck } from "@/features/deck/Deck";
 import { keyCorner, KeyFace, type KeyStatus } from "@/features/deck/KeyFace";
 import { ActionPicker, type Choice, type NewKey, type Pending } from "@/features/inspector/ActionPicker";
 import { BulkInspector } from "@/features/inspector/BulkInspector";
-import { KeyInspector, type Run } from "@/features/inspector/KeyInspector";
+import { KeyInspector } from "@/features/inspector/KeyInspector";
+import type { Run } from "@/features/inspector/ShellRunDrawer";
 import { ProfileInspector } from "@/features/inspector/ProfileInspector";
 import type { Button as Key } from "@/generated/Button";
 import { api, ApiError, describe, launch } from "@/lib/api";
+import { restore, type Backup } from "@/lib/backup";
+import { accessibility, collide, toNextTarget, type Draggable } from "@/lib/dnd";
 import { useDocument, type Step } from "@/lib/document";
+import { faceOf } from "@/lib/face";
 import { t } from "@/lib/i18n";
 import {
   addButton,
@@ -35,7 +38,7 @@ import {
   addProfile,
   changedButton,
   copyButtonToProfile,
-  duplicateButton,
+  duplicateButtons,
   findButton,
   groupButtonsIntoFolder,
   locateButton,
@@ -44,7 +47,6 @@ import {
   moveProfile,
   pagesAt,
   profileOf,
-  removeButton,
   removeButtons,
   removePage,
   resizeGrid,
@@ -67,6 +69,7 @@ export function App() {
   const {
     config,
     previews,
+    setPreviews,
     platform,
     activeProfileId,
     setActiveProfileId,
@@ -84,6 +87,8 @@ export function App() {
     canRedo,
     error,
     setError,
+    notice,
+    setNotice,
     change,
     undo,
     redo,
@@ -110,10 +115,21 @@ export function App() {
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
+    useSensor(KeyboardSensor, {
+      keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] },
+      coordinateGetter: toNextTarget,
+    }),
   );
 
-  const { theme, setTheme, resolvedTheme, cycleTheme } = useTheme(nativeWindow);
+  useTitlebarTheme(nativeWindow);
+
+  // Keys whose picture a backup did not bring. The computer may still hold it, which the next previews tell.
+  const unrestored = useRef<string[]>([]);
+  useEffect(() => {
+    const lost = unrestored.current.filter((id) => !previews[id]?.image);
+    unrestored.current = [];
+    if (lost.length > 0) setNotice(t.picturesLost(lost.length));
+  }, [previews, setNotice]);
 
   const openPairDialog = useCallback(() => {
     setPairNow(true);
@@ -123,6 +139,7 @@ export function App() {
   const { devices, refreshDevices, pressedStatus } = useEditorEvents({
     canPostEvents,
     setActiveProfileId,
+    setPreviews,
     setCanPostEvents,
     setOpensAtLogin,
     setAvailableUpdate,
@@ -225,31 +242,23 @@ export function App() {
     [select],
   );
 
-  const removeKey = useCallback(
-    (id: string) => {
-      change((base) => removeButton(base, id));
+  const removeKeys = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      change((base) => removeButtons(base, ids));
       select(null);
     },
     [change, select],
   );
 
-  const removeSelected = useCallback(() => {
-    if (validSelected.length === 0) return;
-    change((base) => removeButtons(base, validSelected));
-    select(null);
-  }, [validSelected, change, select]);
+  const removeSelected = useCallback(() => removeKeys(validSelected), [validSelected, removeKeys]);
 
   const duplicate = useCallback(
-    (id: string) => {
-      let made = "";
-      change((base) => {
-        const copy = duplicateButton(base, id);
-        made = copy?.id ?? "";
-        return copy?.config ?? null;
-      });
-      if (made) select(made);
+    (ids: string[]) => {
+      const made = change((base) => duplicateButtons(base, ids));
+      if (made) selectMany(made.ids);
     },
-    [change, select],
+    [change, selectMany],
   );
 
   const runKey = useCallback(async (id: string) => {
@@ -293,14 +302,15 @@ export function App() {
 
   const { canPaste, copyToClipboard, pasteFromClip } = useClipboard({
     config,
+    previews,
     place,
     safePage,
-    singleSelected,
+    selected: validSelected,
     selectedEmpty,
     modalOpen,
     change,
-    select,
-    removeKey,
+    selectMany,
+    removeKeys,
     onError: setError,
   });
 
@@ -355,25 +365,19 @@ export function App() {
   );
 
   const handleDragStart = (event: DragStartEvent) => {
-    const data = event.active.data.current as
-      | { dragKind: "profile"; profileId: string; index: number; name: string }
-      | { dragKind: "key"; buttonId: string; button: Key }
-      | undefined;
-    if (!data) return;
-    if (data.dragKind === "profile") {
-      setActiveDrag({ kind: "profile", profileId: data.profileId, index: data.index, name: data.name });
+    const drag = event.active.data.current as Draggable | undefined;
+    if (!drag || !config) return;
+    if (drag.dragKind === "profile") {
+      setActiveDrag({ kind: "profile", profileId: drag.profileId, index: drag.index, name: drag.name });
       setDraggedKey(null);
-    } else if (data.dragKind === "key") {
-      setActiveDrag({ kind: "key", buttonId: data.buttonId });
-      setDraggedKey(data.button);
+    } else {
+      setActiveDrag({ kind: "key", buttonId: drag.buttonId });
+      setDraggedKey(findButton(config, drag.buttonId) ?? null);
     }
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    const drag = active.data.current as
-      | { dragKind: "profile"; profileId: string; index: number; name: string }
-      | { dragKind: "key"; buttonId: string; button: Key }
-      | undefined;
+    const drag = active.data.current as Draggable | undefined;
     const drop = over?.data.current as
       | { dropKind: "profile"; profileId: string; index: number }
       | { dropKind: "deck"; target: Target }
@@ -395,23 +399,26 @@ export function App() {
       if (drop.dropKind === "deck") {
         change((base) => moveButton(base, place, drag.buttonId, drop.target));
       } else if (drop.dropKind === "page") {
-        let moved = false;
-        change((base) => {
-          const next = moveButtonToPage(base, place, drag.buttonId, drop.page);
-          moved = next !== null;
-          return next;
-        });
-        if (moved) {
+        if (change((base) => moveButtonToPage(base, place, drag.buttonId, drop.page))) {
           setActivePage(drop.page);
-        } else {
+        } else if (drop.page !== safePage) {
           notify(t.pageFull);
         }
       } else if (drop.dropKind === "profile" && drop.profileId !== place.profileId) {
         const targetProfile = profileOf(config, drop.profileId);
-        change((base) => copyButtonToProfile(base, drag.buttonId, drop.profileId)?.config ?? null);
+        change((base) => copyButtonToProfile(base, drag.buttonId, drop.profileId));
         if (targetProfile) notify(t.copiedToProfile(targetProfile.name || t.newProfile));
       }
     }
+  };
+
+  const importBackup = async (backup: Backup) => {
+    const { config: imported, lost } = await restore(backup, api.upload);
+    if (!change(() => imported)) return;
+    unrestored.current = lost;
+    setPlaceState(null);
+    setActivePage(0);
+    select(null);
   };
 
   const handleCreateAtEmpty = async (cell: Cell, choice: Choice) => {
@@ -419,15 +426,10 @@ export function App() {
     try {
       const chosen: NewKey | null = typeof choice === "function" ? await choice() : choice;
       if (!chosen) return;
-      let created = "";
-      change((base) => {
-        const result = addButton(base, place, cell, chosen.key);
-        created = result?.id ?? "";
-        return result?.config ?? null;
-      });
-      if (!created) return;
-      select(created);
-      setFresh(chosen.pending ? { id: created, pending: chosen.pending } : { id: created });
+      const made = change((base) => addButton(base, place, cell, chosen.key));
+      if (!made) return;
+      select(made.id);
+      setFresh(chosen.pending ? { id: made.id, pending: chosen.pending } : { id: made.id });
     } catch (failure) {
       setError(describe(failure));
     }
@@ -448,6 +450,18 @@ export function App() {
             {t.dismiss}
           </Button>
         </div>
+      </AlertAction>
+    </Alert>
+  );
+
+  const info = notice && (
+    <Alert>
+      <InfoIcon weight="fill" />
+      <AlertTitle>{notice}</AlertTitle>
+      <AlertAction>
+        <Button size="sm" variant="ghost" onClick={() => setNotice(null)}>
+          {t.dismiss}
+        </Button>
       </AlertAction>
     </Alert>
   );
@@ -479,7 +493,11 @@ export function App() {
     setActivePage(0);
     select(null);
   };
-  const trail = [profile?.name || t.newProfile, ...place.folders.map((id) => findButton(config, id)?.title || t.actions.folder)];
+  const folderName = (id: string) => {
+    const folder = findButton(config, id);
+    return (folder && faceOf(folder, previews[id]).title) || t.actions.folder;
+  };
+  const trail = [profile?.name || t.newProfile, ...place.folders.map(folderName)];
   const selectedButton = singleSelected ? findButton(config, singleSelected) : undefined;
   const selectedButtons = validSelected
     .map((id) => findButton(config, id))
@@ -499,7 +517,8 @@ export function App() {
     <div className="flex h-screen gap-2 overflow-hidden bg-shell p-2">
       <DndContext
         sensors={sensors}
-        collisionDetection={pointerWithin}
+        collisionDetection={collide}
+        accessibility={accessibility}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onDragCancel={() => {
@@ -528,13 +547,8 @@ export function App() {
               change={change}
               onProfile={showProfile}
               onAddProfile={() => {
-                let created = "";
-                change((base) => {
-                  const result = addProfile(base, t.newProfile);
-                  created = result.id;
-                  return result.config;
-                });
-                if (created) showProfile(created);
+                const made = change((base) => addProfile(base, t.newProfile));
+                if (made) showProfile(made.id);
               }}
               onOpenDevices={(pair) => {
                 setPairNow(pair);
@@ -564,28 +578,23 @@ export function App() {
               saving={saving}
               canUndo={canUndo}
               canRedo={canRedo}
-              theme={resolvedTheme}
               change={change}
               onToggleSidebar={() => setSidebarOpen((open) => !open)}
               onToggleInspector={() => setInspectorOpen((open) => !open)}
               onToggleMirror={() => setMirrorLive((on) => !on)}
               onUndo={() => travel(undo())}
               onRedo={() => travel(redo())}
-              onCycleTheme={cycleTheme}
               onTrail={(depth) => go(place.folders.slice(0, depth))}
-              onGrid={(grid) => {
-                let moved = 0;
-                change((base) => {
-                  const resized = resizeGrid(base, grid);
-                  moved = resized.moved;
-                  return resized.config;
-                });
-                return moved;
-              }}
+              onGrid={(grid) => change((base) => resizeGrid(base, grid))?.moved ?? 0}
             />
 
             <main className="relative min-h-0 flex-1 overflow-auto">
-              {banner && <div className="sticky top-0 z-10 px-6 pt-2">{banner}</div>}
+              {(banner || info) && (
+                <div className="sticky top-0 z-10 grid gap-2 px-6 pt-2">
+                  {banner}
+                  {info}
+                </div>
+              )}
               <Deck
                 inFolder={place.folders.length > 0}
                 pages={pages}
@@ -606,7 +615,7 @@ export function App() {
                 }}
                 onOpen={openFolder}
                 onBack={() => go(place.folders.slice(0, -1))}
-                onRemove={removeKey}
+                onRemove={removeKeys}
                 onDuplicate={duplicate}
                 onCopy={copyToClipboard}
                 onPaste={pasteFromClip}
@@ -656,28 +665,26 @@ export function App() {
                   change={change}
                   onRun={() => void runKey(selectedButton.id)}
                   onOpenFolder={openFolder}
-                  onCopy={(cut) => copyToClipboard(selectedButton.id, cut)}
-                  onDuplicate={() => duplicate(selectedButton.id)}
-                  onDelete={() => removeKey(selectedButton.id)}
+                  onCopy={(cut) => copyToClipboard([selectedButton.id], cut)}
+                  onDuplicate={() => duplicate([selectedButton.id])}
+                  onDelete={() => removeKeys([selectedButton.id])}
                   onError={setError}
                 />
               ) : validSelected.length > 1 ? (
                 <BulkInspector
                   count={validSelected.length}
+                  platform={platform}
                   sharedColor={sharedColor}
                   canGroup={canGroupSelected}
                   onColor={(background_color) =>
                     change((base) => updateButtons(base, validSelected, (current) => ({ ...current, background_color })))
                   }
                   onGroup={() => {
-                    let created = "";
-                    change((base) => {
-                      const grouped = groupButtonsIntoFolder(base, place, validSelected, t.newFolder);
-                      created = grouped?.id ?? "";
-                      return grouped?.config ?? null;
-                    });
-                    if (created) select(created);
+                    const grouped = change((base) => groupButtonsIntoFolder(base, place, validSelected));
+                    if (grouped) select(grouped.id);
                   }}
+                  onDuplicate={() => duplicate(validSelected)}
+                  onCopy={(cut) => copyToClipboard(validSelected, cut)}
                   onDelete={removeSelected}
                   onClear={() => select(null)}
                 />
@@ -722,13 +729,13 @@ export function App() {
           <DevicesDialog
             open={devicesOpen}
             pairNow={pairNow}
+            platform={platform}
             devices={devices}
             onRefresh={refreshDevices}
             onOpenChange={(open) => {
               setDevicesOpen(open);
               if (!open) setPairNow(false);
             }}
-            onError={setError}
           />
         </Suspense>
       )}
@@ -738,10 +745,7 @@ export function App() {
           <SettingsDialog
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
-            config={config}
             platform={platform}
-            theme={theme}
-            onTheme={setTheme}
             opensAtLogin={opensAtLogin}
             onOpensAtLogin={(enabled) => {
               setOpensAtLogin(enabled);
@@ -752,12 +756,8 @@ export function App() {
             }}
             canPostEvents={canPostEvents}
             onRequestPermission={() => void api.requestPermission().catch((failure: unknown) => setError(describe(failure)))}
-            onImport={(imported) => {
-              change(() => imported);
-              setPlaceState(null);
-              setActivePage(0);
-              select(null);
-            }}
+            onExported={() => setNotice(t.exported)}
+            onImport={(backup) => void importBackup(backup)}
             onError={setError}
           />
         </Suspense>

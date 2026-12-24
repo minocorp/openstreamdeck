@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderValue, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{
         IntoResponse, Response,
@@ -12,6 +12,7 @@ use axum::{
     },
     routing::{delete, get, post, put},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::stream;
 use qrcode::{QrCode, render::svg};
 use rust_embed::RustEmbed;
@@ -24,9 +25,10 @@ use ts_rs::TS;
 use crate::{
     core::{
         app::{self, ConfigError, Core, DeviceInfo, Preview},
-        config::Config,
+        config::{Config, Icon},
     },
     media::{icons, images},
+    net::server::PhoneStatus,
     os::{Pick, Platform},
 };
 
@@ -68,7 +70,7 @@ struct Editor {
     core: Arc<Core>,
     key_hash: [u8; 32],
     host: Arc<str>,
-    phone_port: u16,
+    phone: PhoneStatus,
     hooks: HostHooks,
 }
 
@@ -93,6 +95,12 @@ impl Running {
 #[ts(export)]
 pub struct EditorState {
     pub config: Arc<Config>,
+    #[ts(type = "number")]
+    pub revision: u64,
+    /// The file that keeps a config which could not be read, while the blank one in its place is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recovered_from: Option<String>,
     pub previews: BTreeMap<String, Preview>,
     pub desktop_name: String,
     pub platform: Platform,
@@ -163,26 +171,25 @@ pub struct Problem {
     pub error: String,
 }
 
-pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> std::io::Result<Running> {
-    start_with_hooks(core, phone_port, HostHooks { picker, ..Default::default() }, CancellationToken::new()).await
+/// What a backup holds: the config and the uploaded pictures it uses, by file name, in base64.
+#[derive(Serialize)]
+struct Backup<'a> {
+    #[serde(flatten)]
+    config: &'a Config,
+    images: BTreeMap<String, String>,
 }
 
-pub async fn start_with_hooks(
+pub async fn start(
     core: Arc<Core>,
-    phone_port: u16,
+    phone: PhoneStatus,
     hooks: HostHooks,
     shutdown: CancellationToken,
 ) -> std::io::Result<Running> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
     let key = hex::encode(rand::random::<[u8; 32]>());
-    let editor = Editor {
-        core,
-        key_hash: Sha256::digest(&key).into(),
-        host: format!("127.0.0.1:{port}").into(),
-        phone_port,
-        hooks,
-    };
+    let editor =
+        Editor { core, key_hash: Sha256::digest(&key).into(), host: format!("127.0.0.1:{port}").into(), phone, hooks };
     let app = router(editor);
     tokio::spawn(async move {
         if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(shutdown.cancelled_owned()).await {
@@ -197,6 +204,7 @@ fn router(editor: Editor) -> Router {
         .route("/state", get(state))
         .route("/events", get(events))
         .route("/config", put(update_config))
+        .route("/backup", get(backup))
         .route("/icons", get(builtin_icons))
         .route("/images", post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/devices", get(devices))
@@ -206,7 +214,6 @@ fn router(editor: Editor) -> Router {
         .route("/apps", get(running_apps))
         .route("/apps/installed", get(installed_apps))
         .route("/app-icon", get(app_icon))
-        .route("/press/{id}", post(press))
         .route("/run/{id}", post(run_with_output))
         .route("/mirror", put(mirror))
         .route("/settings", put(update_settings))
@@ -265,9 +272,11 @@ async fn asset(uri: Uri) -> Response {
     }
 }
 
-fn editor_state(editor: &Editor, config: Arc<Config>) -> EditorState {
+fn editor_state(editor: &Editor, (config, revision): (Arc<Config>, u64)) -> EditorState {
     EditorState {
         previews: editor.core.previews(&config),
+        revision,
+        recovered_from: editor.core.recovered_from(),
         config,
         desktop_name: editor.core.desktop_name.clone(),
         platform: editor.core.os.platform(),
@@ -280,8 +289,8 @@ fn editor_state(editor: &Editor, config: Arc<Config>) -> EditorState {
 }
 
 async fn state(State(editor): State<Editor>) -> Response {
-    let config = editor.core.config();
-    match blocking(move || editor_state(&editor, config)).await {
+    let saved = editor.core.saved_config();
+    match blocking(move || editor_state(&editor, saved)).await {
         Ok(state) => Json(state).into_response(),
         Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
     }
@@ -305,11 +314,48 @@ async fn events(State(editor): State<Editor>) -> Sse<impl futures_util::Stream<I
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
-async fn update_config(State(editor): State<Editor>, Json(config): Json<Config>) -> Response {
-    match blocking(move || match editor.core.update_config(config) {
-        Ok(config) => Json(editor_state(&editor, config)).into_response(),
-        Err(ConfigError::Invalid(invalid)) => problem(StatusCode::UNPROCESSABLE_ENTITY, invalid.to_string()),
-        Err(ConfigError::Io(error)) => problem(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+/// Saves a config made from the revision that `If-Match` names, as `"3"`.
+async fn update_config(State(editor): State<Editor>, headers: HeaderMap, Json(config): Json<Config>) -> Response {
+    let Some(expected) = headers.get(header::IF_MATCH) else {
+        return problem(StatusCode::PRECONDITION_REQUIRED, "If-Match is missing".into());
+    };
+    let revision = expected
+        .to_str()
+        .ok()
+        .and_then(|value| value.strip_prefix('"')?.strip_suffix('"')?.parse().ok())
+        .unwrap_or_default();
+    match blocking(move || match editor.core.update_config(config, revision) {
+        Ok(saved) => Json(editor_state(&editor, saved)).into_response(),
+        Err(error) => {
+            let status = match error {
+                ConfigError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                ConfigError::Stale => StatusCode::CONFLICT,
+                ConfigError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            problem(status, error.to_string())
+        }
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn backup(State(editor): State<Editor>) -> Response {
+    match blocking(move || {
+        let config = editor.core.config();
+        let mut images = BTreeMap::new();
+        app::for_each_button(&config, &mut |button| {
+            if let Some(Icon::Image { path, .. }) = &button.icon
+                && let Some(name) = std::path::Path::new(path).file_name().and_then(|name| name.to_str())
+                && let Ok(picture) = std::fs::read(editor.core.paths.root.join(path))
+            {
+                images.insert(name.to_owned(), BASE64.encode(picture));
+            }
+        });
+        let disposition = (header::CONTENT_DISPOSITION, r#"attachment; filename="OpenStreamDeck-backup.json""#);
+        ([disposition], Json(Backup { config: &config, images })).into_response()
     })
     .await
     {
@@ -358,11 +404,11 @@ async fn remove_device(State(editor): State<Editor>, Path(id): Path<String>) -> 
 }
 
 async fn start_pairing(State(editor): State<Editor>) -> Response {
-    if editor.phone_port == 0 {
+    let Ok(phone_port) = editor.phone.borrow().as_ref().copied() else {
         let port = editor.core.config().port();
         return problem(StatusCode::SERVICE_UNAVAILABLE, editor.core.lang.port_in_use(port));
-    }
-    let pairing = editor.core.start_pairing(editor.phone_port);
+    };
+    let pairing = editor.core.start_pairing(phone_port);
     match QrCode::new(&pairing.url) {
         Ok(code) => {
             let svg = code
@@ -419,15 +465,8 @@ async fn app_icon(State(editor): State<Editor>, Query(query): Query<IconQuery>) 
     }
 }
 
-async fn press(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
-    match editor.core.press(&id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(message) => problem(StatusCode::UNPROCESSABLE_ENTITY, message),
-    }
-}
-
 async fn run_with_output(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
-    match editor.core.run_with_output(&id).await {
+    match editor.core.run_with_output(id).await {
         Ok(output) => Json(RunOutcome { output }).into_response(),
         Err(message) => problem(StatusCode::UNPROCESSABLE_ENTITY, message),
     }

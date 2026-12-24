@@ -3,6 +3,7 @@ import { DeckMark } from "@/features/chrome/DeckMark";
 import { Dot, Hint } from "@/features/inspector/Inspector";
 import type { DeviceInfo } from "@/generated/DeviceInfo";
 import type { PairingQr } from "@/generated/PairingQr";
+import type { Platform } from "@/generated/Platform";
 import { api, describe } from "@/lib/api";
 import { lang, t } from "@/lib/i18n";
 import { Button } from "@/ui/button";
@@ -34,20 +35,23 @@ function clock(milliseconds: number): string {
 export function DevicesDialog(props: {
   open: boolean;
   pairNow: boolean;
+  platform: Platform;
   devices: DeviceInfo[];
   onRefresh: () => void;
   onOpenChange: (open: boolean) => void;
-  onError: (message: string) => void;
 }) {
-  const { open, pairNow, devices, onRefresh, onOpenChange, onError } = props;
+  const { open, pairNow, devices, onRefresh, onOpenChange } = props;
+  const [error, setError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<{ qr: PairingQr; known: Set<string> } | null>(null);
   const [starting, setStarting] = useState(false);
   const [joined, setJoined] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const active = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
 
   const start = useCallback(async () => {
     setStarting(true);
+    setError(null);
     try {
       const known = new Set((await api.devices()).map((device) => device.id));
       const qr = await api.startPairing();
@@ -56,11 +60,11 @@ export function DevicesDialog(props: {
       setJoined(null);
       setPairing({ qr, known });
     } catch (failure) {
-      onError(describe(failure));
+      setError(describe(failure));
     } finally {
       setStarting(false);
     }
-  }, [onError]);
+  }, []);
 
   const stop = useCallback(() => {
     if (active.current) void api.cancelPairing().catch(() => undefined);
@@ -74,6 +78,7 @@ export function DevicesDialog(props: {
     if (!open) {
       stop();
       setJoined(null);
+      setError(null);
       return;
     }
     setNow(Date.now());
@@ -102,7 +107,7 @@ export function DevicesDialog(props: {
       await api.removeDevice(device.id);
       onRefresh();
     } catch (failure) {
-      onError(describe(failure));
+      setError(describe(failure));
     }
   };
 
@@ -110,7 +115,7 @@ export function DevicesDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[min(420px,calc(100vw-32px))]">
+      <DialogContent ref={content} initialFocus={content} className="w-[min(420px,calc(100vw-32px))]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <DeckMark className="size-5" />
@@ -122,6 +127,12 @@ export function DevicesDialog(props: {
             </Button>
           )}
         </div>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
 
         {pairing && (
           <div className="grid justify-items-center gap-2 rounded-lg border bg-canvas px-5 py-5 text-center">
@@ -139,6 +150,7 @@ export function DevicesDialog(props: {
                 </Button>
               </>
             )}
+            {props.platform === "windows" && <Hint className="text-xs">{t.firewallHelp}</Hint>}
             <Button variant="ghost" size="sm" onClick={stop}>
               {t.cancel}
             </Button>
@@ -173,11 +185,39 @@ export function DevicesDialog(props: {
           </ul>
         )}
 
+        {(pairing || devices.length === 0) && <GetApp />}
+
         <DialogFooter>
           <DialogClose render={<Button size="sm" />}>{t.done}</DialogClose>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const DOWNLOADS = [
+  { label: "openstreamdeck.com", url: "https://openstreamdeck.com/#download" },
+  { label: "App Store", url: "https://apps.apple.com/app/id6849752879" },
+  { label: "Android", url: "https://openstreamdeck.com/download/android" },
+];
+
+// Links, not another QR code: a phone camera pointed at the dialog has one code to find, the pairing one.
+function GetApp() {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+      <span className="text-muted-foreground">{t.getApp}</span>
+      {DOWNLOADS.map(({ label, url }) => (
+        <a
+          key={url}
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="rounded-xs text-focus underline-offset-3 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-focus/45"
+        >
+          {label}
+        </a>
+      ))}
+    </div>
   );
 }
 

@@ -2,7 +2,7 @@
 
 ## Concept: this page is the computer
 
-A visitor uses the product instead of reading about it. The deck on the screen controls the page, and a phone that scans the code becomes that deck. There are no screenshots and no videos.
+A visitor uses the product instead of reading about it. The deck on the screen controls the page, and a phone that scans the code becomes that deck. There are no videos, and the one screenshot is the desktop editor, which a browser cannot stand in for.
 
 | Scene | What it says | What a visitor can do |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ A visitor uses the product instead of reading about it. The deck on the screen c
 - `src/text.ts` holds every word in English and Korean. `src/markup.ts` writes the pages at build time, so they read without JavaScript.
 - `src/stage.ts` places the phone and picks its profile and color for each scene. It draws frames only while something moves.
 - `src/effects.ts` and `src/apps.ts` are what keys do. `src/profiles.ts` lists the keys.
-- `worker/` serves the files, sends `/download/<system>` to the newest release, and relays presses between a page and its phone. A room holds one page and one phone, stores no messages, and closes after an hour.
+- `worker/` serves the files, sends `/download/<system>` to the newest release that has the file, and relays presses between a page and its phone. A room holds one page and one phone, stores no messages, and closes after an hour.
 
 ## Working on it
 
@@ -43,4 +43,4 @@ mise run site:test
 
 ## Going live
 
-A merge to `main` that touches `apps/site` deploys it (`.github/workflows/site.yml`) as the Worker `mino-openstreamdeck-site`. `minocorp/infra` makes the deploy token, which this repository has as the secret `CLOUDFLARE_WORKERS_TOKEN`, and connects `openstreamdeck.com` to the Worker.
+A merge to `main` that touches `apps/site` or the desktop app's icons deploys it (`.github/workflows/site.yml`) as the Worker `mino-openstreamdeck-site`. `minocorp/infra` makes the deploy token, which this repository has as the secret `CLOUDFLARE_WORKERS_TOKEN`, and connects `openstreamdeck.com` to the Worker.

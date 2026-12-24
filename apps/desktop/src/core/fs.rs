@@ -32,6 +32,40 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Renames an unreadable file to `name.invalid.json`, or the first name like it that keeps nothing yet.
+pub fn set_aside(path: &Path) -> io::Result<()> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut kept = path.with_file_name(format!("{stem}.invalid.json"));
+    let mut number = 1;
+    while kept.try_exists()? {
+        number += 1;
+        kept = path.with_file_name(format!("{stem}.invalid-{number}.json"));
+    }
+    fs::rename(path, kept)
+}
+
+/// The name of the latest file kept by [`set_aside`].
+pub fn kept_aside(path: &Path) -> Option<String> {
+    let prefix = format!("{}.invalid", path.file_stem()?.to_str()?);
+    fs::read_dir(path.parent()?)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let kept = name.starts_with(&prefix) && name.ends_with(".json");
+            kept.then(|| (entry.metadata().and_then(|meta| meta.modified()).ok(), name))
+        })
+        .max()
+        .map(|(_, name)| name)
+}
+
+/// How Windows names an installed app as something to open: this, then the application's id.
+pub const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
+
+pub fn is_app_id(target: &str) -> bool {
+    target.get(..APPS_FOLDER_PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(APPS_FOLDER_PREFIX))
+}
+
 pub fn is_url(target: &str) -> bool {
     target.contains("://") || target.starts_with("mailto:")
 }
@@ -80,6 +114,22 @@ pub fn is_safe_relative_path(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_overwrites_a_file_it_set_aside() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        assert_eq!(kept_aside(&path), None);
+        for content in ["first", "second", "third"] {
+            fs::write(&path, content).unwrap();
+            set_aside(&path).unwrap();
+        }
+        let read = |name: &str| fs::read_to_string(directory.path().join(name)).unwrap();
+        assert_eq!(read("config.invalid.json"), "first");
+        assert_eq!(read("config.invalid-2.json"), "second");
+        assert_eq!(read("config.invalid-3.json"), "third");
+        assert!(kept_aside(&path).is_some());
+    }
 
     #[test]
     fn validates_safe_relative_paths() {

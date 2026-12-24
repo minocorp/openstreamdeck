@@ -8,7 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -72,7 +72,9 @@ internal class DeckConnection private constructor(
     companion object {
         const val SUBPROTOCOL = "deck.v2"
         private val HANDSHAKE_TIMEOUT: Duration = 5.seconds
-        private const val PING_INTERVAL_SECONDS = 5L
+        // A ping still unanswered when the next one is due ends the connection, so a dead one is noticed within
+        // two intervals, while a press may run for as long as its command does.
+        private const val PING_INTERVAL_SECONDS = 3L
 
         val defaultClient: OkHttpClient by lazy { OkHttpClient() }
 
@@ -179,7 +181,7 @@ internal class DeckConnection private constructor(
             host: String,
             port: Int,
             client: OkHttpClient,
-        ): DeckConnection = withTimeout(HANDSHAKE_TIMEOUT) {
+        ): DeckConnection = withTimeoutOrNull(HANDSHAKE_TIMEOUT) {
             val formattedHost = if (':' in host && !host.startsWith('[')) "[$host]" else host
             val request = Request.Builder()
                 .url("wss://$formattedHost:$port/")
@@ -203,11 +205,7 @@ internal class DeckConnection private constructor(
                         }
                         if (opened.compareAndSet(false, true)) {
                             val connection = DeckConnection(webSocket, incoming)
-                            if (continuation.isActive) {
-                                continuation.resume(connection)
-                            } else {
-                                connection.close()
-                            }
+                            continuation.resume(connection) { _, unused, _ -> unused.close() }
                         } else {
                             webSocket.cancel()
                             incoming.close()
@@ -256,7 +254,7 @@ internal class DeckConnection private constructor(
                     incoming.close()
                 }
             }
-        }
+        } ?: throw ConnectionError.Unreachable()
 
         private fun pinnedClient(
             fingerprint: ByteArray,

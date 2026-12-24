@@ -2,7 +2,7 @@ name: OpenStreamDeck
 options:
   bundleIdPrefix: ai.minocorp.openstreamdeck
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "18.0"
   createIntermediateGroups: true
   developmentLanguage: en
 packages:
@@ -14,7 +14,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: 6M2785TSD2
-    MARKETING_VERSION: "0.3.0"
+    MARKETING_VERSION: "0.4.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
@@ -64,20 +64,3 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.openstreamdeck.app.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: OpenStreamDeck
-  DeckUICatalog:
-    type: application
-    platform: iOS
-    sources:
-      - Catalog
-    dependencies:
-      - package: DeckUI
-    scheme: {}
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.openstreamdeck.deckui-catalog
-        PRODUCT_NAME: DeckUICatalog
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: DeckUI Catalog
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -23,6 +23,7 @@ impl Updater {
     // Sparkle is loaded, not linked, so builds outside the app bundle run without it.
     pub fn start(
         _lang: Lang,
+        _data: &Path,
         on_update: impl Fn(Option<String>) + 'static,
         on_install_quit: impl Fn(Option<PathBuf>) + Send + Sync + 'static,
     ) -> Option<Updater> {

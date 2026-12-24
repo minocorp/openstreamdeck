@@ -13,6 +13,8 @@ use crate::{
 
 pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 33250;
+pub const MAX_STEPS: usize = 50;
+pub const MAX_WAIT_MILLISECONDS: u32 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -148,6 +150,17 @@ pub enum Action {
         #[ts(optional)]
         working_directory: Option<String>,
     },
+    /// Turns the computer's microphone off, or on again.
+    MicMute,
+    /// Runs actions one after another and stops at the first that fails.
+    Steps {
+        steps: Vec<Action>,
+    },
+    /// Holds the next step back. Only a step can be one.
+    Wait {
+        #[ts(type = "number")]
+        milliseconds: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -212,6 +225,14 @@ pub enum Invalid {
     ActionAndFolder(String),
     #[error("button {id}: {reason}")]
     Hotkey { id: String, reason: crate::core::keys::Error },
+    #[error("button {0} has steps inside a step")]
+    NestedSteps(String),
+    #[error("button {0} waits outside of its steps")]
+    WaitOutsideSteps(String),
+    #[error("button {0} has more than {MAX_STEPS} steps")]
+    TooManySteps(String),
+    #[error("button {0} waits longer than a minute")]
+    WaitTooLong(String),
     #[error("button {0} uses an unknown icon")]
     UnknownIcon(String),
     #[error("button {0} uses an invalid image path")]
@@ -293,13 +314,22 @@ impl Config {
     }
 
     pub fn normalize_hotkeys(&mut self) {
+        fn normalize(action: &mut Action) {
+            match action {
+                Action::Hotkey { keys } => {
+                    if let Ok(parsed) = keys.parse::<Hotkey>() {
+                        *keys = parsed.to_string();
+                    }
+                }
+                Action::Steps { steps } => steps.iter_mut().for_each(normalize),
+                _ => {}
+            }
+        }
         fn walk(pages: &mut [Page]) {
             for page in pages {
                 for button in &mut page.buttons {
-                    if let Some(Action::Hotkey { keys }) = &mut button.action
-                        && let Ok(parsed) = keys.parse::<Hotkey>()
-                    {
-                        *keys = parsed.to_string();
+                    if let Some(action) = &mut button.action {
+                        normalize(action);
                     }
                     if let Some(folder) = &mut button.folder {
                         walk(&mut folder.pages);
@@ -388,12 +418,31 @@ fn validate_pages<'a>(
     Ok(())
 }
 
+fn validate_step(action: &Action, id: &str) -> Result<(), Invalid> {
+    match action {
+        Action::Hotkey { keys } => {
+            keys.parse::<Hotkey>().map(drop).map_err(|reason| Invalid::Hotkey { id: id.to_owned(), reason })
+        }
+        Action::Steps { .. } => Err(Invalid::NestedSteps(id.to_owned())),
+        Action::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
+            Err(Invalid::WaitTooLong(id.to_owned()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn validate_button(button: &Button) -> Result<(), Invalid> {
     if button.action.is_some() && button.folder.is_some() {
         return Err(Invalid::ActionAndFolder(button.id.clone()));
     }
-    if let Some(Action::Hotkey { keys }) = &button.action {
-        keys.parse::<Hotkey>().map_err(|reason| Invalid::Hotkey { id: button.id.clone(), reason })?;
+    match &button.action {
+        Some(Action::Steps { steps }) if steps.len() > MAX_STEPS => {
+            return Err(Invalid::TooManySteps(button.id.clone()));
+        }
+        Some(Action::Steps { steps }) => steps.iter().try_for_each(|step| validate_step(step, &button.id))?,
+        Some(Action::Wait { .. }) => return Err(Invalid::WaitOutsideSteps(button.id.clone())),
+        Some(action) => validate_step(action, &button.id)?,
+        None => {}
     }
     match &button.icon {
         Some(Icon::Builtin { name }) if !icons::contains(name) => {

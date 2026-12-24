@@ -17,7 +17,37 @@ env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
 
 jobs:
+  # A job that has nothing to check is skipped, which still satisfies its required check.
+  # It runs if this job could not tell.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.areas.outputs.desktop }}
+      ios: ${{ steps.areas.outputs.ios }}
+      android: ${{ steps.areas.outputs.android }}
+      site: ${{ steps.areas.outputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: areas
+        run: |
+          # A pull request is checked out merged into its base, which is the first parent.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then files=$(git diff --name-only --no-renames HEAD^1 HEAD -- . ':!*.md'); fi
+          affects() {
+            if [ "$GITHUB_EVENT_NAME" != pull_request ] || grep -qE "^(mise\.toml|\.github/workflows/ci\.yml|$1)" <<<"$files"; then echo true; else echo false; fi
+          }
+          {
+            echo "desktop=$(affects 'apps/desktop/|protocol/')"
+            echo "ios=$(affects 'apps/ios/|apps/desktop/|protocol/|assets/AppIcon\.icon/')"
+            echo "android=$(affects 'apps/android/|apps/desktop/|protocol/')"
+            echo "site=$(affects 'apps/site/|apps/desktop/assets/')"
+          } >> "$GITHUB_OUTPUT"
+
   desktop:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -31,6 +61,8 @@ jobs:
       - run: mise run desktop:test
 
   desktop-windows:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -44,6 +76,8 @@ jobs:
       - run: mise run desktop:test
 
   ios:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -53,24 +87,36 @@ jobs:
           XCODE_VERSION: "27.3"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          install_args: protoc spm:apple/swift-protobuf xcodegen
+          install_args: rust protoc spm:apple/swift-protobuf xcodegen
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop
       - run: mise run ios:test
       - run: mise run ios:build
+      - run: mise run ios:live
 
   android:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          install_args: java
+          install_args: rust java
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop
       - uses: gradle/actions/setup-gradle@f29f5a9d7b09a7c6b29859002d29d24e1674c884 # v5.0.1
       - run: mise run android:test
       - run: mise run android:lint
       - run: mise run android:build
+      - run: mise run android:live
 
   site:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.site != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

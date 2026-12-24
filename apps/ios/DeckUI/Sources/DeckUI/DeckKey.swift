@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public struct DeckKey: View {
     public enum Icon {
@@ -26,6 +27,7 @@ public struct DeckKey: View {
     private let isFolder: Bool
     private let role: Role
     private let status: Status
+    private let untitledName: String
     private let action: () -> Void
 
     @Environment(\.deckHapticsEnabled) private var hapticsEnabled
@@ -37,6 +39,7 @@ public struct DeckKey: View {
         isFolder: Bool = false,
         role: Role = .action,
         status: Status = .idle,
+        untitledName: String = "",
         action: @escaping () -> Void = {}
     ) {
         self.title = title
@@ -45,6 +48,7 @@ public struct DeckKey: View {
         self.isFolder = isFolder
         self.role = role
         self.status = status
+        self.untitledName = untitledName
         self.action = action
     }
 
@@ -99,7 +103,7 @@ public struct DeckEmptyKey: View {
 }
 
 extension DeckKey {
-    private var name: String { title.isEmpty ? String(localized: "Button", bundle: .module) : title }
+    private var name: String { title.isEmpty ? untitledName : title }
 
     private var accessibilityHintText: Text {
         if isFolder { return Text("Opens folder", bundle: .module) }
@@ -262,23 +266,26 @@ struct KeyFace: View {
     @ViewBuilder private var content: some View {
         if isTextOnly, status == .idle {
             if let caption {
+                let fit = KeyCaption.fit(caption, size: bigTitleSize, weight: .bold, width: side - 2 * horizontalPad, lines: 3)
                 Text(caption)
-                    .font(.system(size: bigTitleSize, weight: .bold))
+                    .font(.system(size: fit.size, weight: .bold))
                     .foregroundStyle(captionColor)
                     .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .minimumScaleFactor(Self.minimumText / bigTitleSize)
-                    .padding(pad)
+                    .lineLimit(fit.lines)
+                    .minimumScaleFactor(min(1, Self.minimumText / fit.size))
+                    .padding(.horizontal, horizontalPad)
+                    .padding(.vertical, pad)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if cover != nil, status == .idle {
             if let caption {
+                let fit = smallFit(caption)
                 Text(caption)
-                    .font(.system(size: titleSize, weight: .semibold))
+                    .font(.system(size: fit.size, weight: .semibold))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.65), radius: 3, y: 1)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    .lineLimit(fit.lines)
                     .minimumScaleFactor(0.75)
                     .padding(.horizontal, horizontalPad)
                     .padding(.bottom, pad)
@@ -293,11 +300,12 @@ struct KeyFace: View {
                 .layoutPriority(0)
 
                 if let caption {
+                    let fit = smallFit(caption)
                     Text(caption)
-                        .font(.system(size: titleSize, weight: .semibold))
+                        .font(.system(size: fit.size, weight: .semibold))
                         .foregroundStyle(captionColor)
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .lineLimit(fit.lines)
                         .minimumScaleFactor(0.75)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
@@ -306,6 +314,10 @@ struct KeyFace: View {
             .padding(.horizontal, horizontalPad)
             .padding(.vertical, pad)
         }
+    }
+
+    private func smallFit(_ caption: String) -> (size: CGFloat, lines: Int) {
+        KeyCaption.fit(caption, size: titleSize, weight: .semibold, width: side - 2 * horizontalPad, lines: 2)
     }
 
     private func coverArt(_ image: Image) -> some View {
@@ -378,5 +390,25 @@ struct KeyFace: View {
         case .cover, .none:
             EmptyView()
         }
+    }
+}
+
+enum KeyCaption {
+    static let smallest: CGFloat = 5
+
+    /// The size at which the widest word fits the width, so that no word is broken over two lines.
+    static func fit(_ caption: String, size: CGFloat, weight: UIFont.Weight, width: CGFloat, lines: Int) -> (size: CGFloat, lines: Int) {
+        let font = UIFont.systemFont(ofSize: size, weight: weight)
+        // Chinese and Japanese may break between any two characters.
+        let words = caption.split { character in
+            character.isWhitespace || character == "-" || character.unicodeScalars.contains {
+                $0.properties.isIdeographic || (0x3040...0x30FF).contains($0.value)
+            }
+        }
+        let widest = words.map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        guard widest > width else { return (size, lines) }
+        // Smaller sizes of the system font are set a little wider than proportion says.
+        let fitted = (size * width / widest * 0.94 * 2).rounded(.down) / 2
+        return fitted >= smallest ? (fitted, lines) : (smallest, 1)
     }
 }

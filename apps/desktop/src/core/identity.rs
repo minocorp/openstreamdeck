@@ -3,7 +3,7 @@ use std::{fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::core::fs::write_atomically;
+use crate::core::fs::{set_aside, write_atomically};
 
 pub struct Identity {
     pub id: String,
@@ -24,8 +24,8 @@ impl Identity {
             Ok(bytes) => match parse(&bytes) {
                 Ok(identity) => Ok(identity),
                 Err(error) => {
-                    tracing::warn!("identity.json is unreadable, keeping it as identity.invalid.json: {error:#}");
-                    let _ = fs::rename(path, path.with_file_name("identity.invalid.json"));
+                    tracing::warn!("identity.json is unreadable, keeping a copy: {error:#}");
+                    set_aside(path)?;
                     Self::create_and_save(path)
                 }
             },

@@ -2,33 +2,41 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { typing } from "@/app/useEditorShortcuts";
 import type { Button as Key } from "@/generated/Button";
 import type { Config } from "@/generated/Config";
+import type { Preview } from "@/generated/Preview";
 import { api, describe } from "@/lib/api";
 import type { Change } from "@/lib/document";
-import { findButton, firstSlot, insertCopy, locateButton, updateButton, type Cell, type Place } from "@/lib/model";
+import { withIcon } from "@/lib/face";
+import { firstSlot, inDeckOrder, insertCopies, updateButton, type Cell, type Place } from "@/lib/model";
 
 function samePlace(a: Place, b: Place): boolean {
   return a.profileId === b.profileId && a.folders.join("/") === b.folders.join("/");
 }
 
-function keyText(key: Key): string {
-  return JSON.stringify({ ...key, id: undefined, slot: undefined }, null, 2);
+function keysText(keys: Key[]): string {
+  const plain = keys.map((key) => ({ ...key, id: undefined, slot: undefined }));
+  return JSON.stringify(plain.length === 1 ? plain[0] : plain, null, 2);
 }
 
-function readKey(text: string): Key | null {
+function readKey(value: unknown): Key | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const key = value as Partial<Key>;
+  if (!("title" in key || "action" in key || "folder" in key || "icon" in key)) return null;
+  return {
+    id: "",
+    slot: 0,
+    title: typeof key.title === "string" ? key.title : "",
+    icon: key.icon,
+    background_color: key.background_color,
+    action: key.action,
+    folder: key.folder,
+  };
+}
+
+function readKeys(text: string): Key[] | null {
   try {
     const value: unknown = JSON.parse(text);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-    const key = value as Partial<Key>;
-    if (!("title" in key || "action" in key || "folder" in key || "icon" in key)) return null;
-    return {
-      id: "",
-      slot: 0,
-      title: typeof key.title === "string" ? key.title : "",
-      icon: key.icon,
-      background_color: key.background_color,
-      action: key.action,
-      folder: key.folder,
-    };
+    const keys = (Array.isArray(value) ? value : [value]).map(readKey);
+    return keys.length > 0 && keys.every((key) => key !== null) ? keys : null;
   } catch {
     return null;
   }
@@ -36,100 +44,91 @@ function readKey(text: string): Key | null {
 
 export function useClipboard(options: {
   config: Config | null;
+  previews: Record<string, Preview>;
   place: Place | null;
   safePage: number;
-  singleSelected: string | null;
+  selected: string[];
   selectedEmpty: Cell | null;
   modalOpen: boolean;
   change: Change;
-  select: (id: string | null) => void;
-  removeKey: (id: string) => void;
+  selectMany: (ids: string[]) => void;
+  removeKeys: (ids: string[]) => void;
   onError: (message: string) => void;
 }) {
-  const { config, place, safePage, singleSelected, selectedEmpty, modalOpen, change, select, removeKey, onError } = options;
-  const clip = useRef<Key | null>(null);
+  const { config, previews, place, safePage, selected, selectedEmpty, modalOpen, change, selectMany, removeKeys, onError } = options;
+  const clip = useRef<Key[]>([]);
   const [canPaste, setCanPaste] = useState(false);
 
-  const copyKey = useCallback(
-    (id: string): string | null => {
-      const key = config && findButton(config, id);
-      if (!key) return null;
-      clip.current = key;
+  const copyKeys = useCallback(
+    (ids: string[]): string | null => {
+      const keys = config ? inDeckOrder(config, ids).map(({ button }) => button) : [];
+      if (keys.length === 0) return null;
+      clip.current = keys;
       setCanPaste(true);
-      return keyText(key);
+      return keysText(keys);
     },
     [config],
   );
 
   const copyToClipboard = useCallback(
-    (id: string, cut: boolean) => {
-      const text = copyKey(id);
+    (ids: string[], cut: boolean) => {
+      const text = copyKeys(ids);
       if (text) void navigator.clipboard?.writeText(text).catch(() => undefined);
-      if (cut) removeKey(id);
+      if (cut) removeKeys(ids);
     },
-    [copyKey, removeKey],
+    [copyKeys, removeKeys],
   );
 
   const paste = useCallback(
-    (key: Key) => {
+    (keys: Key[], cell?: Cell) => {
       if (!config || !place) return;
-      const at = singleSelected ? locateButton(config, singleSelected) : undefined;
+      const last = inDeckOrder(config, selected).at(-1);
       const start =
+        cell ??
         selectedEmpty ??
-        (at && samePlace(at.place, place) ? { page: at.cell.page, slot: at.cell.slot + 1 } : { page: safePage, slot: firstSlot(place) });
-      let made = "";
-      change((base) => {
-        const copy = insertCopy(base, place, key, start);
-        made = copy?.id ?? "";
-        return copy?.config ?? null;
-      });
-      if (made) select(made);
+        (last && samePlace(last.place, place)
+          ? { page: last.cell.page, slot: last.cell.slot + 1 }
+          : { page: safePage, slot: firstSlot(place) });
+      const made = change((base) => insertCopies(base, place, keys, start));
+      if (made) selectMany(made.ids);
     },
-    [config, place, singleSelected, selectedEmpty, safePage, change, select],
+    [config, place, selected, selectedEmpty, safePage, change, selectMany],
   );
 
-  const pasteFromClip = useCallback(() => {
-    if (clip.current) paste(clip.current);
-  }, [paste]);
+  const pasteFromClip = useCallback((cell?: Cell) => paste(clip.current, cell), [paste]);
 
   useEffect(() => {
     const onCopy = (event: ClipboardEvent, cut: boolean) => {
-      if (modalOpen || typing(event.target) || !singleSelected || window.getSelection()?.toString()) return;
-      const text = copyKey(singleSelected);
+      if (modalOpen || typing(event.target) || window.getSelection()?.toString()) return;
+      const text = copyKeys(selected);
       if (!text) return;
       event.clipboardData?.setData("text/plain", text);
       event.preventDefault();
-      if (cut) removeKey(singleSelected);
+      if (cut) removeKeys(selected);
     };
     const copy = (event: ClipboardEvent) => onCopy(event, false);
     const cut = (event: ClipboardEvent) => onCopy(event, true);
 
     const onPaste = (event: ClipboardEvent) => {
       if (modalOpen || typing(event.target)) return;
-      const items = event.clipboardData?.items;
-      if (items && singleSelected) {
-        for (const item of items) {
-          if (item.type.startsWith("image/")) {
-            const file = item.getAsFile();
-            if (file) {
-              event.preventDefault();
-              void api
-                .upload(file)
-                .then(({ path, opaque }) => {
-                  change((base) =>
-                    updateButton(base, singleSelected, (current) => ({ ...current, icon: { type: "image", path, fill: opaque } })),
-                  );
-                })
-                .catch((failure: unknown) => onError(describe(failure)));
-              return;
-            }
-          }
-        }
+      const picture = [...(event.clipboardData?.items ?? [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
+      const [only] = selected;
+      if (picture && only && selected.length === 1) {
+        event.preventDefault();
+        void api
+          .upload(picture)
+          .then(({ path, opaque }) => {
+            change((base) =>
+              updateButton(base, only, (current) => withIcon(current, { type: "image", path, fill: opaque }, previews[only])),
+            );
+          })
+          .catch((failure: unknown) => onError(describe(failure)));
+        return;
       }
-      const key = readKey(event.clipboardData?.getData("text/plain") ?? "");
-      if (!key) return;
+      const keys = readKeys(event.clipboardData?.getData("text/plain") ?? "");
+      if (!keys) return;
       event.preventDefault();
-      paste(key);
+      paste(keys);
     };
 
     document.addEventListener("copy", copy);
@@ -140,7 +139,7 @@ export function useClipboard(options: {
       document.removeEventListener("cut", cut);
       document.removeEventListener("paste", onPaste);
     };
-  }, [modalOpen, singleSelected, copyKey, removeKey, paste, change, onError]);
+  }, [modalOpen, selected, previews, copyKeys, removeKeys, paste, change, onError]);
 
   return { canPaste, copyToClipboard, pasteFromClip };
 }

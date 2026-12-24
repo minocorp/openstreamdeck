@@ -11,7 +11,7 @@ use windows::{
         Foundation::{ERROR_SUCCESS, HWND, LPARAM, MAX_PATH},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         Storage::{
-            EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath},
+            EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_TargetParsingPath},
             FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
             Packaging::Appx::GetApplicationUserModelId,
         },
@@ -22,7 +22,7 @@ use windows::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             Shell::{
                 BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, KF_FLAG_DEFAULT,
-                SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, ShellExecuteW,
+                SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteW,
             },
             WindowsAndMessaging::{
                 EVENT_SYSTEM_FOREGROUND, EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW,
@@ -36,11 +36,12 @@ use windows::{
 
 use super::{ComGuard, OwnedHandle, shell_item_display_name, shell_item_property, to_wide};
 use crate::{
+    core::fs::is_url,
     host::i18n::Lang,
     os::{Failure, InstalledApp, RunningApp},
 };
 
-pub(super) const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
+pub(super) use crate::core::fs::APPS_FOLDER_PREFIX;
 
 type FrontAppCallback = Box<dyn Fn(Option<String>) + Send>;
 static FRONT_APP_CALLBACK: Mutex<Option<FrontAppCallback>> = Mutex::new(None);
@@ -124,7 +125,6 @@ pub fn installed_apps() -> Vec<InstalledApp> {
         return Vec::new();
     };
 
-    let mut seen = HashSet::new();
     let mut apps = Vec::new();
     loop {
         let mut batch: [Option<IShellItem>; 1] = [None];
@@ -140,41 +140,76 @@ pub fn installed_apps() -> Vec<InstalledApp> {
             continue;
         };
         let name = name.trim().to_owned();
+        // In the Start menu's folder an entry parses by its application ID, which launches it with its arguments.
+        let Some(id) = shell_item_display_name(&item, SIGDN_PARENTRELATIVEPARSING) else {
+            continue;
+        };
         if name.is_empty() {
             continue;
         }
-        let Ok(item2) = item.cast::<IShellItem2>() else {
+        let Ok(item) = item.cast::<IShellItem2>() else {
             continue;
         };
-        let aumid = shell_item_property(&item2, &PKEY_AppUserModel_ID);
-        let target = shell_item_property(&item2, &PKEY_Link_TargetParsingPath);
-
-        let entry = if let Some(target_path) = target.filter(|path| is_existing_exe(path)) {
-            let exe_id = Path::new(&target_path)
-                .file_name()
-                .and_then(OsStr::to_str)
-                .map(str::to_ascii_lowercase)
-                .or_else(|| aumid.as_deref().map(str::to_ascii_lowercase));
-            exe_id.map(|bundle_id| InstalledApp { name, path: target_path, bundle_id })
-        } else {
-            aumid.map(|id| InstalledApp {
-                name,
-                path: format!("{APPS_FOLDER_PREFIX}{id}"),
-                bundle_id: id.to_ascii_lowercase(),
-            })
-        };
-        if let Some(app) = entry
-            && seen.insert(app.bundle_id.clone())
-        {
-            apps.push(app);
+        let target = shell_item_property(&item, &PKEY_Link_TargetParsingPath);
+        if leads_to_document(target.as_deref().unwrap_or(&id)) {
+            continue;
         }
+        let arguments = shell_item_property(&item, &PKEY_Link_Arguments);
+        let bundle_id = auto_switch_id(&id, target.as_deref(), arguments.as_deref());
+        apps.push(InstalledApp { name, path: format!("{APPS_FOLDER_PREFIX}{id}"), bundle_id });
     }
     apps.sort_by_key(|app| app.name.to_lowercase());
     apps
 }
 
-fn is_existing_exe(path: &str) -> bool {
-    Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) && Path::new(path).exists()
+/// Installers also put their manuals and web pages in the Start menu.
+fn leads_to_document(target: &str) -> bool {
+    let extension = target.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
+    is_url(target)
+        || matches!(extension.as_deref(), Some("chm" | "htm" | "html" | "md" | "pdf" | "rtf" | "txt" | "url"))
+}
+
+/// Programs that run something else: the window that comes forward is not theirs to claim.
+const LAUNCHERS: [&str; 14] = [
+    "brave_proxy.exe",
+    "chrome_proxy.exe",
+    "control.exe",
+    "cscript.exe",
+    "java.exe",
+    "javaw.exe",
+    "mmc.exe",
+    "msedge_proxy.exe",
+    "msiexec.exe",
+    "mshta.exe",
+    "python.exe",
+    "pythonw.exe",
+    "rundll32.exe",
+    "wscript.exe",
+];
+
+/// What `front_app` will call the app once it runs: the name of its executable where the entry leads to one of its
+/// own, and otherwise the application ID, which a packaged app reports.
+fn auto_switch_id(id: &str, target: Option<&str>, arguments: Option<&str>) -> String {
+    let executable = target
+        .and_then(|target| target.rsplit('\\').next())
+        .map(str::to_ascii_lowercase)
+        .filter(|name| name.ends_with(".exe"));
+    match executable {
+        // Squirrel apps such as Discord start through their updater, which is told the program to run.
+        Some(name) if name == "update.exe" => arguments.and_then(squirrel_program),
+        Some(name) if !LAUNCHERS.contains(&name.as_str()) => Some(name),
+        _ => None,
+    }
+    .unwrap_or_else(|| id.to_ascii_lowercase())
+}
+
+fn squirrel_program(arguments: &str) -> Option<String> {
+    let after = arguments.split_once("--processStart")?.1.trim_start_matches(['=', ' ']);
+    let name = match after.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next(),
+        None => after.split(' ').next(),
+    }?;
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
 }
 
 unsafe extern "system" fn on_foreground_changed(
@@ -363,8 +398,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_installed_apps() {
+    fn lists_start_menu_entries_that_launch_by_application_id() {
         let apps = installed_apps();
         assert!(!apps.is_empty());
+        assert!(apps.iter().all(|app| app.path.starts_with(APPS_FOLDER_PREFIX)));
+        let paths: HashSet<&str> = apps.iter().map(|app| app.path.as_str()).collect();
+        assert_eq!(paths.len(), apps.len());
+        assert!(apps.iter().all(|app| app.bundle_id != "mmc.exe"));
+    }
+
+    #[test]
+    fn tells_documents_from_programs() {
+        for document in [r"C:\Program Files\7-Zip\7-zip.chm", "https://nodejs.org/", r"{6D80}\Git\ReleaseNotes.HTML"] {
+            assert!(leads_to_document(document), "{document}");
+        }
+        for program in [r"C:\Program Files\7-Zip\7zFM.exe", r"{1AC1}\services.msc", "JR.InnoSetup.IDE.6", "Chrome"] {
+            assert!(!leads_to_document(program), "{program}");
+        }
+    }
+
+    #[test]
+    fn claims_an_executable_for_auto_switch_only_when_it_is_the_apps_own() {
+        let id = |target, arguments| auto_switch_id("Some.App", target, arguments);
+        assert_eq!(id(Some(r"C:\Program Files\Google\Chrome\chrome.exe"), None), "chrome.exe");
+        assert_eq!(id(Some(r"C:\Program Files\Google\Chrome\chrome_proxy.exe"), Some("--app-id=abc")), "some.app");
+        assert_eq!(id(Some(r"C:\Windows\System32\mmc.exe"), Some("eventvwr.msc")), "some.app");
+        let discord = Some(r"C:\Users\me\AppData\Local\Discord\Update.exe");
+        assert_eq!(id(discord, Some("--processStart Discord.exe")), "discord.exe");
+        assert_eq!(id(discord, Some(r#"--processStart="Discord.exe" --x"#)), "discord.exe");
+        assert_eq!(id(discord, None), "some.app");
+        assert_eq!(id(None, None), "some.app");
+        assert_eq!(id(Some(r"C:\docs\manual.pdf"), None), "some.app");
     }
 }

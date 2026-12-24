@@ -52,7 +52,7 @@ class LiveDesktopTest {
             assertEquals(0xE9152D, buttons[2].background_color)
 
             session.press("b_fail")
-            eventually { session.snapshot.value.statuses["b_fail"] == DeckSession.PressStatus.Failed("broken") }
+            eventually { session.snapshot.value.statuses["b_fail"] == DeckSession.PressStatus.Failed(DeckSession.PressFailure.Reported("broken")) }
 
             session.press("b_slow")
             eventually { session.snapshot.value.statuses["b_slow"] == DeckSession.PressStatus.Running }
@@ -149,7 +149,8 @@ private class EditorClient(private val base: String, private val key: String) {
               ]}]}}
             ]}]}]}
         """.trimIndent()
-        request("PUT", "api/config", config)
+        val revision = requireNotNull(Regex("\"revision\"\\s*:\\s*(\\d+)").find(stateJson)?.groupValues?.get(1))
+        request("PUT", "api/config", config, ifMatch = "\"$revision\"")
     }
 
     fun pairingUrl(): String {
@@ -167,12 +168,13 @@ private class EditorClient(private val base: String, private val key: String) {
         }
     }
 
-    private fun request(method: String, path: String, body: String? = null): String {
+    private fun request(method: String, path: String, body: String? = null, ifMatch: String? = null): String {
         val reqBody = body?.toRequestBody("application/json".toMediaType())
             ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
         val req = Request.Builder()
             .url("$base/$path")
             .header("x-editor-key", key)
+            .apply { if (ifMatch != null) header("If-Match", ifMatch) }
             .method(method, reqBody)
             .build()
         http.newCall(req).execute().use { response ->

@@ -11,9 +11,11 @@ Each app has its own version and its own tag.
    git tag -a v0.2.0 -m "OpenStreamDeck 0.2.0" && git push origin v0.2.0
    ```
 
-The `Release` workflow then builds and signs the macOS disk image (Developer ID + notarization + Sparkle `appcast.xml`) and the Windows installers (`x64` and `arm64` Inno Setup installers + Ed25519-signed `windows-update.json`), and publishes them together on the GitHub release. Installed apps find updates at `releases/latest/download/appcast.xml` (macOS) and `releases/latest/download/windows-update.json` (Windows). Running the workflow by hand from `main` is a dry run that keeps the installers and update feeds as a workflow artifact.
+The `Release` workflow then builds the macOS disk image (Developer ID, the app and the image both notarized) with its Sparkle `appcast.xml`, and the Windows installers for `x64` and `arm64` with `windows-update.json`, and publishes them together on the GitHub release. Installed apps find updates at `releases/latest/download/appcast.xml` (macOS) and `releases/latest/download/windows-update.json` (Windows). Running the workflow by hand from `main` is a dry run that keeps the installers and update feeds as a workflow artifact.
 
-Its secrets live in the repository's `release` environment, which only `main`, `v*`, `ios-v*` and `android-v*` tags can use: `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (the Developer ID Application certificate as a base64 `.p12`), `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (an App Store Connect key with Developer access, for notarization and TestFlight uploads), `SPARKLE_PRIVATE_KEY` (the EdDSA private key whose public half is embedded in `apps/desktop/macos/Info.plist` and `apps/desktop/src/updater/windows.rs`), and optionally `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` (a base64 `.pfx` Authenticode code-signing certificate for Windows, or Azure Artifact Signing when configured).
+Both update feeds are signed with one EdDSA key, and the apps check it against `SUPublicEDKey` in `apps/desktop/macos/Info.plist`, which the Windows build reads too. The Windows installers carry no Authenticode signature, so Windows SmartScreen warns about a downloaded one.
+
+The workflow's secrets live in the repository's `release` environment, which only `main`, `v*`, `ios-v*` and `android-v*` tags can use: `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (the Developer ID Application certificate as a base64 `.p12`), `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (an App Store Connect key with Developer access, for notarization and TestFlight uploads), and `SPARKLE_PRIVATE_KEY` (the private half of the EdDSA key).
 
 ## iOS app
 
@@ -37,6 +39,6 @@ It uses the same App Store Connect key, plus `IOS_DISTRIBUTION_CERTIFICATE` and 
    git tag -a android-v0.2.0 -m "OpenStreamDeck for Android 0.2.0" && git push origin android-v0.2.0
    ```
 
-The `Android Release` workflow then builds and signs the release APK and publishes it on GitHub Releases (without replacing `releases/latest`, which the Mac appcast uses). Running the workflow by hand from `main` is a dry run that keeps the signed APK as a workflow artifact.
+The `Android Release` workflow then builds and signs the release APK and publishes it on GitHub Releases (without replacing `releases/latest`, which the Mac appcast uses). Running the workflow by hand from `main` is a dry run that keeps the signed APK as a workflow artifact. Every run also keeps the app bundle to upload to Google Play, as the artifact that ends in `-play`.
 
 Its secrets live in the `release` environment: `ANDROID_KEYSTORE` (base64 keystore file), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`.

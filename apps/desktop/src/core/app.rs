@@ -1,13 +1,16 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
+    future::Future,
     net::{IpAddr, Ipv4Addr},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
-    time::UNIX_EPOCH,
+    thread,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use bytes::Bytes;
@@ -19,16 +22,22 @@ use ts_rs::TS;
 use crate::{
     core::{
         actions,
-        config::{self, Config, Invalid},
+        config::{self, Action, Config, Invalid},
         devices::{Device, Devices, Pairing},
-        fs::write_atomically,
+        fs::{kept_aside, set_aside, write_atomically},
         identity::Identity,
     },
     host::i18n::Lang,
-    media::images::{self, Image, Renderer, Source},
+    media::{
+        face::Face,
+        images::{self, Image, Renderer, Source},
+    },
     net::proto::{self, hello::Credential, rejected::Reason},
     os::Os,
 };
+
+/// How often the microphone is read while a key that shows it is in sight, since it can be changed elsewhere.
+const MICROPHONE_POLL: Duration = Duration::from_secs(1);
 
 pub struct Paths {
     pub root: PathBuf,
@@ -60,7 +69,7 @@ impl Paths {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub profile: proto::Profile,
     pub grid: proto::GridSize,
@@ -77,6 +86,21 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct Preview {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<config::Icon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<PreviewImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, as = "Option<String>")]
+    pub background_color: Option<config::Color>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PreviewImage {
     pub id: String,
     pub covers: bool,
 }
@@ -103,26 +127,53 @@ pub struct PairingInfo {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum EditorEvent {
-    DevicesChanged { devices: Vec<DeviceInfo> },
-    ActiveProfileChanged { profile_id: String, front_app: Option<String> },
-    ButtonPressed { button_id: String, ok: bool, error: Option<String> },
-    SettingsChanged { opens_at_login: bool, can_post_events: bool },
-    UpdateAvailable { version: Option<String> },
-}
-
-struct State {
-    config: Arc<Config>,
-    front_app: Option<String>,
-    preview_profile: Option<String>,
-    generation: u64,
+    DevicesChanged {
+        devices: Vec<DeviceInfo>,
+    },
+    ActiveProfileChanged {
+        profile_id: String,
+        front_app: Option<String>,
+    },
+    ButtonPressed {
+        button_id: String,
+        ok: bool,
+        error: Option<String>,
+    },
+    /// Keys look different although the config is the same, as when the microphone is muted.
+    PreviewsChanged {
+        previews: BTreeMap<String, Preview>,
+    },
+    SettingsChanged {
+        opens_at_login: bool,
+        can_post_events: bool,
+    },
+    UpdateAvailable {
+        version: Option<String>,
+    },
 }
 
 #[derive(Clone)]
-struct RenderSnapshot {
+struct State {
     config: Arc<Config>,
+    /// Counts saves, so that an editor cannot overwrite one it has not seen.
+    revision: u64,
     front_app: Option<String>,
     preview_profile: Option<String>,
-    generation: u64,
+    mic_muted: bool,
+    recovered_from: Option<String>,
+}
+
+impl State {
+    fn active_profile(&self) -> &config::Profile {
+        self.preview_profile
+            .as_deref()
+            .and_then(|id| self.config.profile(id))
+            .unwrap_or_else(|| self.config.profile_for_app(self.front_app.as_deref()))
+    }
+
+    fn shows_microphone(&self) -> bool {
+        has_microphone_key(&self.active_profile().pages)
+    }
 }
 
 pub struct Core {
@@ -133,8 +184,9 @@ pub struct Core {
     pub paths: Paths,
     config_write: Mutex<()>,
     state: Mutex<State>,
-    published_generation: AtomicU64,
-    shown: watch::Sender<Arc<Shown>>,
+    /// Wakes the thread that draws what phones show, so that no caller waits for the drawing.
+    redraw: SyncSender<()>,
+    shown: watch::Sender<Option<Arc<Shown>>>,
     sessions: watch::Sender<Vec<Session>>,
     events: broadcast::Sender<EditorEvent>,
     devices: Mutex<Devices>,
@@ -151,22 +203,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Core {
     pub fn open(paths: Paths, lang: Lang, os: Arc<dyn Os>) -> anyhow::Result<Arc<Core>> {
         fs::create_dir_all(paths.images())?;
+        let new_config = || -> std::io::Result<Config> {
+            let config = Config::new(lang.default_profile());
+            config.save(&paths.config())?;
+            Ok(config)
+        };
         let config = match Config::load(&paths.config()) {
             Ok(Some(config)) => config,
-            Ok(None) => {
-                let config = Config::new(lang.default_profile());
-                config.save(&paths.config())?;
-                config
-            }
+            Ok(None) => new_config()?,
             Err(error) => {
-                tracing::warn!("config.json is unreadable, keeping it as config.invalid.json: {error:#}");
-                let _ = fs::rename(paths.config(), paths.root.join("config.invalid.json"));
-                let config = Config::new(lang.default_profile());
-                config.save(&paths.config())?;
-                config
+                tracing::warn!("config.json is unreadable, keeping a copy: {error:#}");
+                set_aside(&paths.config())?;
+                new_config()?
             }
         };
-        images::gc_unused_images(&paths.images(), &config);
+        // A kept config may use any of the pictures. It is worth telling about while nothing has replaced it.
+        let kept = kept_aside(&paths.config());
+        if kept.is_none() {
+            images::gc_unused_images(&paths.images(), &config);
+        }
+        let recovered_from = kept.filter(|_| config == Config::new(lang.default_profile()));
+        let (redraw, woken) = mpsc::sync_channel(1);
         let core = Arc::new(Core {
             lang,
             identity: Identity::load_or_create(&paths.identity())?,
@@ -178,20 +235,22 @@ impl Core {
             config_write: Mutex::new(()),
             state: Mutex::new(State {
                 config: Arc::new(config),
+                revision: 1,
                 front_app: None,
                 preview_profile: None,
-                generation: 1,
+                mic_muted: false,
+                recovered_from,
             }),
-            published_generation: AtomicU64::new(0),
-            shown: watch::Sender::new(Arc::default()),
+            redraw,
+            shown: watch::Sender::new(None),
             sessions: watch::Sender::new(Vec::new()),
             events: broadcast::channel(64).0,
             pairing: Mutex::default(),
             available_update: Mutex::new(None),
             next_session: AtomicU64::new(1),
         });
-        let snapshot = core.snapshot();
-        core.publish_snapshot(snapshot);
+        let drawn = Arc::downgrade(&core);
+        thread::Builder::new().name("keys".into()).spawn(move || draw(drawn, woken))?;
         Ok(core)
     }
 
@@ -199,68 +258,118 @@ impl Core {
         lock(&self.state).config.clone()
     }
 
-    pub fn update_config(&self, mut config: Config) -> Result<Arc<Config>, ConfigError> {
+    /// The config and the number of the save it comes from.
+    pub fn saved_config(&self) -> (Arc<Config>, u64) {
+        let state = lock(&self.state);
+        (state.config.clone(), state.revision)
+    }
+
+    /// The kept copy of a config that could not be read, while the deck is still the blank one that replaced it.
+    pub fn recovered_from(&self) -> Option<String> {
+        lock(&self.state).recovered_from.clone()
+    }
+
+    /// Saves `config` in place of save number `revision`.
+    pub fn update_config(&self, mut config: Config, revision: u64) -> Result<(Arc<Config>, u64), ConfigError> {
         config.validate()?;
         config.normalize_hotkeys();
-        // Serialize disk persistence and state update so concurrent PUT /api/config requests cannot diverge.
+        // Held from the comparison until the state has the new config, so that saves cannot diverge.
         let _write_guard = lock(&self.config_write);
+        if lock(&self.state).revision != revision {
+            return Err(ConfigError::Stale);
+        }
         config.save(&self.paths.config())?;
         let config = Arc::new(config);
-        let snapshot = {
-            let mut state = lock(&self.state);
+        self.change(|state| {
             state.config = config.clone();
-            state.generation += 1;
-            RenderSnapshot {
-                config: state.config.clone(),
-                front_app: state.front_app.clone(),
-                preview_profile: state.preview_profile.clone(),
-                generation: state.generation,
-            }
-        };
-        self.publish_snapshot(snapshot);
+            state.revision += 1;
+            state.recovered_from = None;
+        });
         self.renderer.retain(&self.sources(&config));
-        images::gc_unused_images_after_save(&self.paths.images(), &config);
-        Ok(config)
+        Ok((config, revision + 1))
     }
 
     pub fn set_front_app(&self, bundle_id: Option<String>) {
-        let snapshot = {
-            let mut state = lock(&self.state);
-            if state.front_app == bundle_id {
-                return;
-            }
-            state.front_app = bundle_id;
-            state.generation += 1;
-            RenderSnapshot {
-                config: state.config.clone(),
-                front_app: state.front_app.clone(),
-                preview_profile: state.preview_profile.clone(),
-                generation: state.generation,
-            }
-        };
-        self.publish_snapshot(snapshot);
+        if lock(&self.state).front_app != bundle_id {
+            self.change(|state| state.front_app = bundle_id);
+        }
     }
 
     pub fn set_preview_profile(&self, profile_id: Option<String>) {
-        let snapshot = {
-            let mut state = lock(&self.state);
-            if state.preview_profile == profile_id {
-                return;
-            }
-            state.preview_profile = profile_id;
-            state.generation += 1;
-            RenderSnapshot {
-                config: state.config.clone(),
-                front_app: state.front_app.clone(),
-                preview_profile: state.preview_profile.clone(),
-                generation: state.generation,
-            }
-        };
-        self.publish_snapshot(snapshot);
+        if lock(&self.state).preview_profile != profile_id {
+            self.change(|state| state.preview_profile = profile_id);
+        }
     }
 
     pub fn active_profile_id(&self) -> String {
-        self.shown.borrow().profile.id.clone()
+        lock(&self.state).active_profile().id.clone()
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut State)) {
+        let switched = {
+            let mut state = lock(&self.state);
+            let before = state.active_profile().id.clone();
+            edit(&mut state);
+            let after = &state.active_profile().id;
+            (*after != before).then(|| EditorEvent::ActiveProfileChanged {
+                profile_id: after.clone(),
+                front_app: state.front_app.clone(),
+            })
+        };
+        if let Some(event) = switched {
+            let _ = self.events.send(event);
+        }
+        // A full channel already has the drawing to come.
+        let _ = self.redraw.try_send(());
+    }
+
+    /// Draws the active profile and hands it to the sessions if it looks different.
+    fn publish(&self) {
+        let state = lock(&self.state).clone();
+        let profile = state.active_profile();
+        let mut sources = HashSet::new();
+        for_each_key(&profile.pages, &mut |button| {
+            sources.extend(self.source(&self.face(button, state.mic_muted), button));
+        });
+        let drawn = self.renderer.images(&sources);
+        let mut images = HashMap::new();
+        let grid = state.config.grid;
+        let shown = Shown {
+            profile: proto::Profile {
+                id: profile.id.clone(),
+                name: profile.name.clone(),
+                pages: self.pages(&profile.pages, state.mic_muted, &drawn, &mut images),
+            },
+            grid: proto::GridSize { columns: grid.columns.into(), rows: grid.rows.into() },
+            images,
+        };
+        self.shown.send_if_modified(|current| {
+            let changed =
+                current.as_ref().is_none_or(|current| current.profile != shown.profile || current.grid != shown.grid);
+            if changed {
+                *current = Some(Arc::new(shown));
+            }
+            changed
+        });
+    }
+
+    /// Whether somebody is looking at a key that shows the microphone.
+    fn watches_microphone(&self) -> bool {
+        let watched = !self.sessions.borrow().is_empty();
+        let state = lock(&self.state);
+        (watched || state.preview_profile.is_some()) && state.shows_microphone()
+    }
+
+    fn read_microphone(&self) {
+        let muted = self.os.mic_muted().unwrap_or(false);
+        if lock(&self.state).mic_muted == muted {
+            return;
+        }
+        self.change(|state| state.mic_muted = muted);
+        if self.events.receiver_count() > 0 {
+            let previews = self.draw_previews(&self.config());
+            let _ = self.events.send(EditorEvent::PreviewsChanged { previews });
+        }
     }
 
     pub fn available_update(&self) -> Option<String> {
@@ -288,16 +397,30 @@ impl Core {
         let _ = self.events.send(EditorEvent::DevicesChanged { devices: self.devices() });
     }
 
-    pub fn shown(&self) -> watch::Receiver<Arc<Shown>> {
+    /// What phones show. Nothing until it has been drawn for the first time.
+    pub fn shown(&self) -> watch::Receiver<Option<Arc<Shown>>> {
         self.shown.subscribe()
     }
 
     pub fn previews(&self, config: &Config) -> BTreeMap<String, Preview> {
+        if config.profiles.iter().any(|profile| has_microphone_key(&profile.pages)) {
+            self.read_microphone();
+        }
+        self.draw_previews(config)
+    }
+
+    fn draw_previews(&self, config: &Config) -> BTreeMap<String, Preview> {
+        let mic_muted = lock(&self.state).mic_muted;
+        let drawn = self.renderer.images(&self.sources(config));
         let mut previews = BTreeMap::new();
         for_each_button(config, &mut |button| {
-            if let Some(image) = Source::of(button, &self.paths.root).and_then(|source| self.renderer.image(&source)) {
-                previews.insert(button.id.clone(), Preview { id: image.id, covers: image.covers });
-            }
+            let face = self.face(button, mic_muted);
+            let image = self
+                .source(&face, button)
+                .and_then(|source| drawn.get(&source))
+                .map(|image| PreviewImage { id: image.id.clone(), covers: image.covers });
+            let Face { title, icon, background_color } = face;
+            previews.insert(button.id.clone(), Preview { title, icon, image, background_color });
         });
         previews
     }
@@ -396,117 +519,137 @@ impl Core {
         SessionGuard { core: self.clone(), session }
     }
 
-    pub async fn press(&self, button_id: &str) -> Result<(), String> {
+    /// Presses a key. The action starts at once and belongs to the computer: it runs to its end whether or not
+    /// anyone still waits for the returned result.
+    pub fn press(self: &Arc<Self>, button_id: String) -> impl Future<Output = Result<(), String>> + Send + use<> {
+        let core = self.clone();
+        self.detach(async move {
+            let result = core.act(&button_id, false).await.map(drop);
+            let _ = core.events.send(EditorEvent::ButtonPressed {
+                button_id,
+                ok: result.is_ok(),
+                error: result.as_ref().err().cloned(),
+            });
+            result
+        })
+    }
+
+    /// Like [`Core::press`], returning what the key's commands print.
+    pub fn run_with_output(
+        self: &Arc<Self>,
+        button_id: String,
+    ) -> impl Future<Output = Result<Option<String>, String>> + Send + use<> {
+        let core = self.clone();
+        self.detach(async move { core.act(&button_id, true).await })
+    }
+
+    fn detach<T, W>(&self, work: W) -> impl Future<Output = Result<T, String>> + Send + use<T, W>
+    where
+        T: Send + 'static,
+        W: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        let lang = self.lang;
+        let task = tokio::spawn(work);
+        async move { task.await.unwrap_or_else(|_| Err(lang.could_not_start().to_owned())) }
+    }
+
+    async fn act(self: &Arc<Self>, button_id: &str, capture_output: bool) -> Result<Option<String>, String> {
         let config = self.config();
         let button = config.button(button_id).ok_or_else(|| self.lang.button_not_found().to_owned())?;
-        let result = actions::run(self.os.clone(), self.lang, button).await;
-        let _ = self.events.send(EditorEvent::ButtonPressed {
-            button_id: button_id.to_owned(),
-            ok: result.is_ok(),
-            error: result.as_ref().err().cloned(),
-        });
+        let action = button.action.as_ref();
+        let result = actions::run(self.os.clone(), self.lang, action, capture_output).await;
+        if action.is_some_and(changes_microphone) {
+            let core = self.clone();
+            let _ = tokio::task::spawn_blocking(move || core.read_microphone()).await;
+        }
         result
     }
 
-    pub async fn run_with_output(&self, button_id: &str) -> Result<Option<String>, String> {
-        let config = self.config();
-        let button = config.button(button_id).ok_or_else(|| self.lang.button_not_found().to_owned())?;
-        actions::run_with_output(self.os.clone(), self.lang, button).await
-    }
-
-    fn snapshot(&self) -> RenderSnapshot {
-        let state = lock(&self.state);
-        RenderSnapshot {
-            config: state.config.clone(),
-            front_app: state.front_app.clone(),
-            preview_profile: state.preview_profile.clone(),
-            generation: state.generation,
-        }
-    }
-
-    /// Renders the active profile outside `self.state` and commits only if no newer generation superseded it.
-    fn publish_snapshot(&self, snapshot: RenderSnapshot) {
-        let profile = snapshot
-            .preview_profile
-            .as_deref()
-            .and_then(|id| snapshot.config.profile(id))
-            .unwrap_or_else(|| snapshot.config.profile_for_app(snapshot.front_app.as_deref()));
-        let profile_id = profile.id.clone();
-        let mut images = HashMap::new();
-        let grid = snapshot.config.grid;
-        let shown = Shown {
-            profile: proto::Profile {
-                id: profile.id.clone(),
-                name: profile.name.clone(),
-                pages: self.pages(&profile.pages, &mut images),
-            },
-            grid: proto::GridSize { columns: grid.columns.into(), rows: grid.rows.into() },
-            images,
-        };
-        let mut profile_changed = false;
-        let committed = {
-            let current_gen = self.published_generation.load(Ordering::Acquire);
-            if snapshot.generation < current_gen {
-                false
-            } else {
-                // Serialize watch updates against generation advancement.
-                let state = lock(&self.state);
-                if snapshot.generation < state.generation {
-                    false
-                } else {
-                    self.published_generation.store(snapshot.generation, Ordering::Release);
-                    self.shown.send_if_modified(|current| {
-                        let changed = current.profile != shown.profile || current.grid != shown.grid;
-                        if current.profile.id != shown.profile.id {
-                            profile_changed = true;
-                        }
-                        if changed {
-                            *current = Arc::new(shown);
-                        }
-                        changed
-                    });
-                    true
-                }
-            }
-        };
-        if committed && profile_changed {
-            let _ = self.events.send(EditorEvent::ActiveProfileChanged { profile_id, front_app: snapshot.front_app });
-        }
-    }
-
-    fn pages(&self, pages: &[config::Page], images: &mut HashMap<String, Bytes>) -> Vec<proto::Page> {
+    fn pages(
+        &self,
+        pages: &[config::Page],
+        mic_muted: bool,
+        drawn: &HashMap<Source, Image>,
+        images: &mut HashMap<String, Bytes>,
+    ) -> Vec<proto::Page> {
         pages
             .iter()
             .map(|page| proto::Page {
-                buttons: page.buttons.iter().map(|button| self.button(button, images)).collect(),
+                buttons: page.buttons.iter().map(|button| self.button(button, mic_muted, drawn, images)).collect(),
             })
             .collect()
     }
 
-    fn button(&self, button: &config::Button, images: &mut HashMap<String, Bytes>) -> proto::Button {
-        let source = Source::of(button, &self.paths.root);
-        let image = source.as_ref().and_then(|source| self.renderer.image(source));
-        let image_fills = image.as_ref().is_some_and(|image| image.covers);
+    fn button(
+        &self,
+        button: &config::Button,
+        mic_muted: bool,
+        drawn: &HashMap<Source, Image>,
+        images: &mut HashMap<String, Bytes>,
+    ) -> proto::Button {
+        let face = self.face(button, mic_muted);
+        let image = self.source(&face, button).and_then(|source| drawn.get(&source));
+        if let Some(image) = image {
+            images.insert(image.id.clone(), image.data.clone());
+        }
         proto::Button {
             id: button.id.clone(),
-            title: button.title.clone(),
-            image_fills,
-            image_id: image
-                .map(|image| {
-                    images.insert(image.id.clone(), image.data);
-                    image.id
-                })
-                .unwrap_or_default(),
-            background_color: button.background_color.map(|color| color.0),
+            title: face.title,
+            image_fills: image.is_some_and(|image| image.covers),
+            image_id: image.map(|image| image.id.clone()).unwrap_or_default(),
+            background_color: face.background_color.map(|color| color.0),
             slot: button.slot.into(),
-            folder: button.folder.as_ref().map(|folder| proto::Folder { pages: self.pages(&folder.pages, images) }),
+            folder: button
+                .folder
+                .as_ref()
+                .map(|folder| proto::Folder { pages: self.pages(&folder.pages, mic_muted, drawn, images) }),
         }
     }
 
+    fn face(&self, button: &config::Button, mic_muted: bool) -> Face {
+        Face::of(button, self.lang, self.os.platform(), mic_muted)
+    }
+
+    fn source(&self, face: &Face, button: &config::Button) -> Option<Source> {
+        Source::of(face, button.action.as_ref(), &self.paths.root)
+    }
+
     fn sources(&self, config: &Config) -> HashSet<Source> {
+        let mic_muted = lock(&self.state).mic_muted;
         let mut sources = HashSet::new();
-        for_each_button(config, &mut |button| sources.extend(Source::of(button, &self.paths.root)));
+        for_each_button(config, &mut |button| sources.extend(self.source(&self.face(button, mic_muted), button)));
         sources
+    }
+}
+
+/// Publishes what phones show whenever it may have changed, until the core is gone.
+fn draw(core: Weak<Core>, woken: Receiver<()>) {
+    if let Some(core) = core.upgrade() {
+        let shows_microphone = lock(&core.state).shows_microphone();
+        if shows_microphone {
+            core.read_microphone();
+        }
+        core.publish();
+    }
+    let mut next_poll = Instant::now() + MICROPHONE_POLL;
+    loop {
+        let changed = match woken.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
+            Ok(()) => true,
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let Some(core) = core.upgrade() else {
+            return;
+        };
+        if changed {
+            core.publish();
+        }
+        if Instant::now() >= next_poll {
+            if core.watches_microphone() {
+                core.read_microphone();
+            }
+            next_poll = Instant::now() + MICROPHONE_POLL;
+        }
     }
 }
 
@@ -527,21 +670,38 @@ impl Drop for SessionGuard {
 pub enum ConfigError {
     #[error(transparent)]
     Invalid(#[from] Invalid),
+    #[error("the config was changed elsewhere")]
+    Stale,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
 pub fn for_each_button<'a>(config: &'a Config, visit: &mut impl FnMut(&'a config::Button)) {
-    fn walk<'a>(pages: &'a [config::Page], visit: &mut impl FnMut(&'a config::Button)) {
-        for button in pages.iter().flat_map(|page| &page.buttons) {
-            visit(button);
-            if let Some(folder) = &button.folder {
-                walk(&folder.pages, visit);
-            }
+    for profile in &config.profiles {
+        for_each_key(&profile.pages, visit);
+    }
+}
+
+fn for_each_key<'a>(pages: &'a [config::Page], visit: &mut impl FnMut(&'a config::Button)) {
+    for button in pages.iter().flat_map(|page| &page.buttons) {
+        visit(button);
+        if let Some(folder) = &button.folder {
+            for_each_key(&folder.pages, visit);
         }
     }
-    for profile in &config.profiles {
-        walk(&profile.pages, visit);
+}
+
+fn has_microphone_key(pages: &[config::Page]) -> bool {
+    let mut found = false;
+    for_each_key(pages, &mut |button| found |= button.action == Some(Action::MicMute));
+    found
+}
+
+fn changes_microphone(action: &Action) -> bool {
+    match action {
+        Action::MicMute => true,
+        Action::Steps { steps } => steps.iter().any(changes_microphone),
+        _ => false,
     }
 }
 
@@ -580,16 +740,56 @@ mod tests {
     use super::*;
     use crate::os::Headless;
 
+    fn open(root: &Path) -> Arc<Core> {
+        Core::open(Paths { root: root.to_owned() }, Lang::En, Arc::new(Headless)).unwrap()
+    }
+
     #[test]
-    fn recovers_corrupt_config_and_gcs_unused_images() {
+    fn keeps_every_picture_and_every_unreadable_config() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("images")).unwrap();
-        fs::write(dir.path().join("config.json"), "broken").unwrap();
-        fs::write(dir.path().join("images/orphan.png"), b"old").unwrap();
+        fs::write(dir.path().join("images/picture.png"), b"mine").unwrap();
+        fs::write(dir.path().join("config.json"), "first").unwrap();
 
-        let core = Core::open(Paths { root: dir.path().to_owned() }, Lang::En, Arc::new(Headless)).unwrap();
+        let core = open(dir.path());
         assert_eq!(core.config().profiles.len(), 1);
-        assert!(dir.path().join("config.invalid.json").exists());
-        assert!(!dir.path().join("images/orphan.png").exists());
+        assert_eq!(core.recovered_from().as_deref(), Some("config.invalid.json"));
+        // Said again until the blank deck is replaced, with the pictures still there.
+        assert_eq!(open(dir.path()).recovered_from().as_deref(), Some("config.invalid.json"));
+        assert!(dir.path().join("images/picture.png").exists());
+
+        fs::write(dir.path().join("config.json"), "second").unwrap();
+        let core = open(dir.path());
+        assert_eq!(fs::read_to_string(dir.path().join("config.invalid.json")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(dir.path().join("config.invalid-2.json")).unwrap(), "second");
+        assert!(dir.path().join("images/picture.png").exists());
+
+        let mut config = Config::clone(&core.config());
+        config.profiles[0].name = "Mine again".into();
+        core.update_config(config, 1).unwrap();
+        assert_eq!(core.recovered_from(), None);
+        assert_eq!(open(dir.path()).recovered_from(), None);
+        assert!(dir.path().join("images/picture.png").exists());
+    }
+
+    #[test]
+    fn collects_unused_pictures_only_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = dir.path().join("images/picture.png");
+        let core = open(dir.path());
+        fs::write(&picture, b"of a key that undo can bring back").unwrap();
+        core.update_config(Config::clone(&core.config()), 1).unwrap();
+        assert!(picture.exists());
+        open(dir.path());
+        assert!(!picture.exists());
+    }
+
+    #[test]
+    fn saves_only_over_the_revision_it_was_made_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(dir.path());
+        let config = Config::clone(&core.config());
+        assert_eq!(core.update_config(config.clone(), 1).unwrap().1, 2);
+        assert!(matches!(core.update_config(config, 1), Err(ConfigError::Stale)));
     }
 }

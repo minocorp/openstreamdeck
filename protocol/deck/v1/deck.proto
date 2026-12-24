@@ -27,11 +27,17 @@ message Hello {
     string token = 2;
     string pairing_code = 3;
   }
+
+  // Images the phone still holds from this desktop, which are not sent again.
+  repeated string image_ids = 4;
 }
 
 message Welcome {
   string desktop_name = 1;
   string issued_token = 2;
+  // Where the desktop can be reached now. They replace the addresses the phone saved when it paired.
+  repeated string hosts = 3;
+  uint32 port = 4;
 }
 
 message Rejected {
@@ -46,7 +52,7 @@ message Rejected {
 
 message ShowProfile {
   Profile profile = 1;
-  // PNG or JPEG, by image_id. Each image is sent once per connection.
+  // PNG or JPEG, by image_id. Each image is sent once per connection, and never if Hello listed it.
   map<string, bytes> images = 2;
   // The grid every page is laid out on, folders included.
   GridSize grid = 3;
@@ -74,7 +80,6 @@ message Button {
   optional uint32 background_color = 4;
   Folder folder = 5;
   // Cell on the grid, counted from 0 in reading order. In a folder, cell 0 holds the back key.
-  // A phone that asks for deck.v1 always gets the 5x3 grid.
   uint32 slot = 6;
   // The image covers the whole key, cut to its shape, instead of sitting on it as an icon.
   bool image_fills = 7;
