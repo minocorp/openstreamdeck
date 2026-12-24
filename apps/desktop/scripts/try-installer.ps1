@@ -32,6 +32,8 @@ function Wait-ForApp {
 if (Test-Path $folder) { throw "OpenStreamDeck is already installed in $folder" }
 Invoke-Silently $Setup
 $first = Wait-ForApp
+# tao panics, harmlessly, when Windows ends the app while its first window is still opening.
+Start-Sleep 10
 Invoke-Silently $Setup
 if ((Wait-ForApp) -eq $first) { throw "Installing over the running app did not replace it" }
 

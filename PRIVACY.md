@@ -10,8 +10,8 @@ Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no tra
 
 ## What stays on your devices
 
-- **iPhone and iPad:** the computers you paired with (their name, network address and certificate fingerprint) and your settings are kept in the app's storage. The access token for each computer is kept in the Keychain. Removing a computer in Settings deletes its details and its token.
-- **Android:** the computers you paired with and your settings are kept in app-private storage (excluded from cloud backup and device transfer). Access tokens are encrypted with a key stored in the Android Keystore. Removing a computer in Settings deletes its details and its token.
+- **iPhone and iPad:** the computers you paired with (their name, network address and certificate fingerprint), the last deck each one showed and your settings are kept in the app's storage. The access token for each computer is kept in the Keychain. Removing a computer in Settings deletes its details, its deck and its token.
+- **Android:** the computers you paired with, the last deck each one showed and your settings are kept in app-private storage (excluded from cloud backup and device transfer). Access tokens are encrypted with a key stored in the Android Keystore. Removing a computer in Settings deletes its details, its deck and its token.
 - **Mac:** your buttons, profiles, images and the list of paired phones are kept in `~/Library/Application Support/OpenStreamDeck`.
 - **Windows:** the same things are kept in `%APPDATA%\OpenStreamDeck`.
 
