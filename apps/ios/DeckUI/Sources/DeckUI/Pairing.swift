@@ -26,16 +26,31 @@ public struct ComputerRow: View {
     private let name: String
     private let status: Status
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     public init(name: String, status: Status) {
         self.name = name
         self.status = status
     }
 
     public var body: some View {
-        HStack(spacing: DeckSpacing.sm) {
+        let isStacked = dynamicTypeSize.isAccessibilitySize
+        let layout = isStacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DeckSpacing.xs))
+            : AnyLayout(HStackLayout(spacing: DeckSpacing.sm))
+        layout {
             Text(name)
-                .lineLimit(1)
-            Spacer(minLength: DeckSpacing.sm)
+                .lineLimit(isStacked ? nil : 1)
+            if !isStacked {
+                Spacer(minLength: DeckSpacing.sm)
+            }
+            statusLabel
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var statusLabel: some View {
+        HStack(spacing: DeckSpacing.sm) {
             if status == .connecting {
                 ProgressView()
                     .controlSize(.small)
@@ -47,7 +62,6 @@ public struct ComputerRow: View {
             Text(status.text)
                 .foregroundStyle(.secondary)
         }
-        .accessibilityElement(children: .combine)
     }
 }
 

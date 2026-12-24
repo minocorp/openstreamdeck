@@ -21,7 +21,7 @@ struct LiveDesktopTests {
         #expect(buttons[2].backgroundColor == 0xE9152D)
 
         session.press("b_fail")
-        try await eventually { session.statuses["b_fail"] == .failed("broken") }
+        try await eventually { session.statuses["b_fail"] == .failed(.reported("broken")) }
 
         session.press("b_slow")
         try await eventually { session.statuses["b_slow"] == .running }

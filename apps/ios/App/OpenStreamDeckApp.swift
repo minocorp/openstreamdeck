@@ -22,7 +22,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private var idleTimerDisabled: Bool {
-        model.keepAwake && model.current != nil
+        model.keepAwake && model.session?.isRecentlyConnected == true
     }
 
     var body: some View {

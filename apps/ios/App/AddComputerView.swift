@@ -47,23 +47,29 @@ struct AddComputerView: View {
                     HStack(spacing: DeckSpacing.xl) {
                         viewfinder
                             .frame(maxHeight: 240)
-                        details
-                            .frame(maxWidth: 320)
+                        ScrollView {
+                            details
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .defaultScrollAnchor(.center, for: .alignment)
+                        .frame(maxWidth: 320)
                     }
                     .padding(.horizontal, DeckSpacing.xl)
                     .padding(.vertical, DeckSpacing.md)
                 } else {
-                    VStack(spacing: DeckSpacing.xl) {
-                        viewfinder
-                            .frame(maxWidth: 360, maxHeight: 360)
-                            .layoutPriority(0)
-                        details
-                            .fixedSize(horizontal: false, vertical: true)
-                            .layoutPriority(1)
-                        Spacer(minLength: 0)
+                    // Large text scrolls below the camera instead of squeezing it away.
+                    ScrollView {
+                        VStack(spacing: DeckSpacing.xl) {
+                            viewfinder
+                                .frame(maxWidth: 360)
+                            details
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, DeckSpacing.xl)
+                        .padding(.vertical, DeckSpacing.sm)
                     }
-                    .padding(.horizontal, DeckSpacing.xl)
-                    .padding(.top, DeckSpacing.sm)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -112,6 +118,8 @@ struct AddComputerView: View {
                 }
             }
             .frame(width: side, height: side)
+            // Its square cannot grow with the text; the headline below carries what matters.
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .clipShape(RoundedRectangle(cornerRadius: min(28, side * 0.1), style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: min(28, side * 0.1), style: .continuous)

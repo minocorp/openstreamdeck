@@ -22,6 +22,17 @@ public enum DeckColor {
     public static let failure = Color(uiColor: .systemRed)
 }
 
+extension View {
+    /// Liquid Glass where the system has it, a material before that.
+    @ViewBuilder public func deckGlass(in shape: some Shape, interactive: Bool = false) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+        }
+    }
+}
+
 public struct DeckIconMark: View {
     private let size: CGFloat
 

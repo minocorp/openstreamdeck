@@ -86,8 +86,8 @@ struct DeckSessionTests {
                 $0.errorMessage = "boom"
             }
         })
-        try await eventually { session.statuses["b_fail"] == .failed("boom") }
-        #expect(session.failureNotice?.message == "boom")
+        try await eventually { session.statuses["b_fail"] == .failed(.reported("boom")) }
+        #expect(session.failureNotice?.failure == .reported("boom"))
         try await eventually { session.statuses["b_fail"] == nil && session.failureNotice == nil }
 
         session.openFolder("b_folder")
@@ -106,7 +106,7 @@ struct DeckSessionTests {
         try await eventually { session.announcedProfile == nil }
     }
 
-    @Test func hydratesFromCacheAndPreservesImagesUntilFirstReconnectProfile() async throws {
+    @Test func holdsCachedImagesAndDropsUnusedOnesBetweenConnections() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "DeckSessionTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
         let cache = DeckCache(directory: dir)
@@ -138,7 +138,183 @@ struct DeckSessionTests {
         })
         try await eventually { session.profile?.id == "p_live" }
         #expect(session.images["new_img"] != nil)
-        #expect(session.images["old_img"] == nil)
+        // The desktop was told about it, so it stays for as long as this connection does.
+        #expect(session.images["old_img"] != nil)
+        #expect(transport.hellos.map(\.imageIds) == [["old_img"]])
+    }
+
+    @Test func tellsTheDesktopWhichImagesItStillHolds() async throws {
+        let first = MockTransport.welcoming()
+        first.enqueue(.with {
+            $0.showProfile = sampleShowProfile(profileID: "p_main", profileName: "Main", includeFolder: false, imageKey: "old_img")
+        })
+        first.enqueue(.with {
+            var shown = sampleShowProfile(profileID: "p_other", profileName: "Other", includeFolder: false, imageKey: "new_img")
+            shown.images["broken_img"] = Data([1, 2, 3])
+            $0.showProfile = shown
+        })
+        let second = MockTransport.welcoming()
+        let session = makeSession([first, second])
+        session.start()
+        defer { session.stop() }
+        try await eventually { session.profile?.id == "p_other" }
+
+        first.close()
+        try await eventually { second.hellos.count == 1 }
+        #expect(second.hellos[0].imageIds == ["new_img"])
+        #expect(session.images.keys.sorted() == ["new_img"])
+    }
+
+    @Test func losingTheConnectionLeavesAPressUnconfirmed() async throws {
+        let transport = MockTransport.welcoming(withProfile: sampleShowProfile(profileID: "p_main", profileName: "Main", includeFolder: false, imageKey: nil))
+        let session = makeSession([transport])
+        session.start()
+        defer { session.stop() }
+        try await eventually { session.profile != nil }
+
+        session.press("b_fast")
+        try await eventually { transport.presses.count == 1 }
+        transport.close()
+
+        try await eventually { session.statuses["b_fast"] == .failed(.unconfirmed) }
+        #expect(session.failureNotice == DeckSession.FailureNotice(buttonID: "b_fast", title: "Fast", failure: .unconfirmed))
+    }
+
+    @Test func closingTheConnectionItselfReportsNothing() async throws {
+        let transport = MockTransport.welcoming()
+        let session = makeSession([transport])
+        session.start()
+        try await eventually { session.state == .connected }
+
+        session.press("b_fast")
+        session.stop()
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(session.statuses.isEmpty)
+        #expect(session.failureNotice == nil)
+    }
+
+    @Test func aPressWithoutAnAnswerFindsADeadConnection() async throws {
+        let transport = MockTransport.welcoming()
+        transport.answersPings = false
+        let session = makeSession([transport])
+        session.start()
+        defer { session.stop() }
+        try await eventually { session.state == .connected }
+
+        session.press("b_fast")
+
+        try await eventually { session.statuses["b_fast"] == .failed(.unconfirmed) }
+        #expect(session.state == .reconnecting || session.state == .connecting || session.state == .connected)
+        #expect(transport.pings == 1)
+    }
+
+    @Test func aLongRunningPressIsNotADeadConnection() async throws {
+        let transport = MockTransport.welcoming()
+        let session = makeSession([transport])
+        session.start()
+        defer { session.stop() }
+        try await eventually { session.state == .connected }
+
+        session.press("b_slow")
+        try await eventually { transport.pings == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(session.state == .connected)
+        #expect(session.statuses["b_slow"] == .running)
+    }
+
+    @Test func aChangeOfNetworkPathChecksTheConnectionAtOnce() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: NetworkAvailability.self)
+        let transport = MockTransport.welcoming()
+        let session = makeSession([transport], networkUpdates: { stream })
+        session.start()
+        defer {
+            session.stop()
+            continuation.finish()
+        }
+        continuation.yield(.satisfied(interfaceIDs: [1]))
+        try await eventually { session.state == .connected }
+        let before = transport.pings
+
+        continuation.yield(.satisfied(interfaceIDs: [2]))
+
+        try await eventually { transport.pings == before + 1 }
+    }
+
+    @Test func saysSoWhenTheComputerStaysOutOfReach() async throws {
+        let transport = MockTransport.welcoming()
+        let session = makeSession([nil, nil, transport])
+        session.start()
+        defer { session.stop() }
+        #expect(!session.isOutOfReach)
+
+        try await eventually { session.isOutOfReach }
+        #expect(!session.isRecentlyConnected)
+
+        try await eventually { session.retry(); return session.state == .connected }
+        #expect(!session.isOutOfReach)
+    }
+
+    @Test func holdsTheScreenForAWhileAfterLosingTheConnection() async throws {
+        let transport = MockTransport.welcoming()
+        let session = makeSession([transport])
+        session.start()
+        defer { session.stop() }
+        try await eventually { session.isRecentlyConnected }
+
+        transport.close()
+        try await eventually { session.state == .reconnecting || session.state == .connecting }
+        #expect(session.isRecentlyConnected)
+
+        try await eventually { !session.isRecentlyConnected }
+    }
+
+    @Test(arguments: [(["10.0.0.7", "100.64.0.1"], 40000), ([], 0)] as [([String], UInt32)])
+    func takesTheAddressesTheDesktopSendsWhenItSendsThem(hosts: [String], port: UInt32) async throws {
+        let transport = MockTransport()
+        transport.enqueue(.with {
+            $0.welcome = .with {
+                $0.desktopName = "Renamed Mac"
+                $0.hosts = hosts
+                $0.port = port
+            }
+        })
+        var welcomed: Computer?
+        let session = makeSession([transport], onWelcome: { computer, _ in welcomed = computer })
+        session.start()
+        defer { session.stop() }
+        try await eventually { welcomed != nil }
+
+        #expect(welcomed == session.computer)
+        #expect(session.computer.name == "Renamed Mac")
+        #expect(session.computer.hosts == (hosts.isEmpty ? computer.hosts : hosts))
+        #expect(session.computer.port == (hosts.isEmpty ? computer.port : UInt16(port)))
+    }
+
+    /// Each attempt to connect takes the next transport; `nil` and the end of the list fail.
+    private func makeSession(
+        _ transports: [MockTransport?],
+        networkUpdates: (() -> AsyncStream<NetworkAvailability>)? = nil,
+        onWelcome: @escaping @MainActor (Computer, DeckWelcome) -> Void = { _, _ in }
+    ) -> DeckSession {
+        let remaining = Mutex(transports)
+        var timings = fastTimings
+        timings.outOfReachDelay = .milliseconds(300)
+        timings.screenHold = .milliseconds(300)
+        return DeckSession(
+            computer: computer,
+            credential: .token("tok"),
+            deviceName: "iPhone",
+            cache: nil,
+            timings: timings,
+            networkUpdates: networkUpdates,
+            connectTransport: { _, _ in
+                guard let next = remaining.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ConnectionError.unreachable }
+                return next
+            },
+            onWelcome: onWelcome
+        )
     }
 
     @Test func clearsCacheOnTokenInvalidAndSurfacesLocalNetworkDenied() async throws {
@@ -271,9 +447,33 @@ private final class MockTransport: DeckTransport, Sendable {
         var incoming: [DeckDesktopMessage] = []
         var waiter: CheckedContinuation<DeckDesktopMessage, any Error>?
         var closed = false
+        var pings = 0
+        var answersPings = true
     }
 
     private let storage = Mutex(Storage())
+
+    static func welcoming(withProfile profile: DeckShowProfile? = nil) -> MockTransport {
+        let transport = MockTransport()
+        transport.enqueue(.with { $0.welcome = .with { $0.desktopName = "Studio Mac" } })
+        if let profile { transport.enqueue(.with { $0.showProfile = profile }) }
+        return transport
+    }
+
+    var pings: Int { storage.withLock { $0.pings } }
+
+    var answersPings: Bool {
+        get { storage.withLock { $0.answersPings } }
+        set { storage.withLock { $0.answersPings = newValue } }
+    }
+
+    var hellos: [DeckHello] {
+        storage.withLock { state in
+            state.sent.compactMap {
+                if case .hello(let hello)? = $0.body { hello } else { nil }
+            }
+        }
+    }
 
     var presses: [DeckPress] {
         storage.withLock { state in
@@ -330,7 +530,10 @@ private final class MockTransport: DeckTransport, Sendable {
     }
 
     func ping(timeout: Duration) async -> Bool {
-        true
+        storage.withLock {
+            $0.pings += 1
+            return $0.answersPings
+        }
     }
 
     func close() {

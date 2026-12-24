@@ -19,8 +19,6 @@ public struct KeyColor: Hashable, Sendable {
     }
 
     public var prefersDarkGlyph: Bool { KeyContrast.prefersDarkGlyph(on: rgb) }
-
-    public var glyph: Color { prefersDarkGlyph ? .black : .white }
 }
 
 public enum KeyContrast {

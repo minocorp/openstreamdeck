@@ -89,7 +89,7 @@ final class AppModel {
         didPair = false
         pairingLink = link
         let computer = Computer(link: link, name: computers.first { $0.id == link.desktopID }?.name ?? "")
-        replace(with: DeckSession(computer: computer, credential: .pairingCode(link.code), deviceName: effectiveDeviceName, cache: .shared) { [weak self] welcome in
+        replace(with: DeckSession(computer: computer, credential: .pairingCode(link.code), deviceName: effectiveDeviceName, cache: .shared) { [weak self] computer, welcome in
             self?.welcomed(computer, welcome)
         })
     }
@@ -149,7 +149,7 @@ final class AppModel {
             return
         }
         let token = Keychain.token(for: computer.id) ?? ""
-        replace(with: DeckSession(computer: computer, credential: .token(token), deviceName: effectiveDeviceName, cache: .shared) { [weak self] welcome in
+        replace(with: DeckSession(computer: computer, credential: .token(token), deviceName: effectiveDeviceName, cache: .shared) { [weak self] computer, welcome in
             self?.welcomed(computer, welcome)
         })
     }
@@ -161,8 +161,6 @@ final class AppModel {
     }
 
     private func welcomed(_ computer: Computer, _ welcome: DeckWelcome) {
-        var computer = computer
-        computer.name = welcome.desktopName
         if !welcome.issuedToken.isEmpty { Keychain.setToken(welcome.issuedToken, for: computer.id) }
         if let index = computers.firstIndex(where: { $0.id == computer.id }) {
             computers[index] = computer
