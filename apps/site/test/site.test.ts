@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { COLOR, BRAND, INK } from "../src/colors.ts";
 import { FILLER } from "../src/filler.ts";
 import { ICONS } from "../src/icon-names.ts";
 import { upright } from "../src/layout.ts";
 import { TEXT } from "../src/text.ts";
 import { hangul, voice } from "../src/voice.ts";
-import { newest } from "../worker/releases.ts";
+import { download } from "../worker/download.ts";
+import { REFS } from "../worker/releases.ts";
 
 test("the Korean font file has every character of the Korean headings", () => {
   const drawn = readFileSync(new URL("../src/fonts/gasoek-one-ko.txt", import.meta.url), "utf8");
@@ -39,13 +40,36 @@ describe("the deck on a phone", () => {
 });
 
 describe("downloads", () => {
-  const feed = ["android-v0.3.0", "ios-v0.3.0", "v0.4.0", "v0.3.0"].map((tag) => `<id>tag:github.com,2008:Repository/1/${tag}</id>`).join("");
-  const at = "https://github.com/minocorp/openstreamdeck/releases/download";
+  afterEach(() => vi.unstubAllGlobals());
+  const page = "https://github.com/minocorp/openstreamdeck/releases";
+  const refs = (...tags: string[]) => tags.map((tag) => `003f0123456789012345678901234567890123456789 refs/tags/${tag}\n`).join("");
+
+  /** GitHub with these tags, where only the files in `released` exist. */
+  async function get(name: string, tags: string[], released: string[], missing = 404) {
+    vi.stubGlobal("fetch", async (url: string) => (url === REFS ? new Response(refs(...tags)) : new Response(null, { status: released.some((file) => url.endsWith(file)) ? 302 : missing })));
+    const response = await download(name);
+    return response.headers.get("location")?.replace(`${page}/download/`, "") ?? response.status;
+  }
+
   test.each([
-    ["mac", `${at}/v0.4.0/OpenStreamDeck-0.4.0.dmg`],
-    ["windows", `${at}/v0.4.0/OpenStreamDeck-0.4.0-x64-setup.exe`],
-    ["windows-arm", `${at}/v0.4.0/OpenStreamDeck-0.4.0-arm64-setup.exe`],
-    ["android", `${at}/android-v0.3.0/OpenStreamDeck-0.3.0.apk`],
-  ])("%s gets its newest file", (name, url) => expect(newest(feed, name)).toBe(url));
-  test("an empty feed gives nothing", () => expect(newest("", "mac")).toBeNull());
+    ["mac", "v0.10.0/OpenStreamDeck-0.10.0.dmg"],
+    ["windows", "v0.10.0/OpenStreamDeck-0.10.0-x64-setup.exe"],
+    ["windows-arm", "v0.10.0/OpenStreamDeck-0.10.0-arm64-setup.exe"],
+    ["android", "android-v0.3.0/OpenStreamDeck-0.3.0.apk"],
+  ])("%s gets the file of the highest version", async (name, file) => {
+    const tags = ["android-v0.3.0", "android-v0.3.0^{}", "ios-v0.11.0", "v0.10.0", "v0.10.0^{}", "v0.9.0"];
+    expect(await get(name, tags, [file, "v0.9.0/OpenStreamDeck-0.9.0.dmg"])).toBe(file);
+  });
+  test("a tag whose files are not there yet gives the release before it", async () => {
+    expect(await get("mac", ["v0.4.0", "v0.5.0"], ["OpenStreamDeck-0.4.0.dmg"])).toBe("v0.4.0/OpenStreamDeck-0.4.0.dmg");
+  });
+  test("any number of newer tags of other apps leave a download in place", async () => {
+    const newer = Array.from({ length: 100 }, (_, index) => `v1.${index}.0`);
+    expect(await get("android", ["android-v0.3.0", ...newer], ["OpenStreamDeck-0.3.0.apk"])).toBe("android-v0.3.0/OpenStreamDeck-0.3.0.apk");
+  });
+  test("goes to the releases page when no version has the file, or GitHub cannot say", async () => {
+    expect(await get("mac", ["v0.4.0"], [])).toBe(page);
+    expect(await get("mac", ["v0.3.0", "v0.4.0"], ["OpenStreamDeck-0.3.0.dmg"], 500)).toBe(page);
+  });
+  test("there is nothing else to download", async () => expect(await get("linux", [], [])).toBe(404));
 });
