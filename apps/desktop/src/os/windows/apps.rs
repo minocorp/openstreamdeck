@@ -36,6 +36,7 @@ use windows::{
 
 use super::{ComGuard, OwnedHandle, shell_item_display_name, shell_item_property, to_wide};
 use crate::{
+    core::fs::is_url,
     host::i18n::Lang,
     os::{Failure, InstalledApp, RunningApp},
 };
@@ -150,12 +151,22 @@ pub fn installed_apps() -> Vec<InstalledApp> {
             continue;
         };
         let target = shell_item_property(&item, &PKEY_Link_TargetParsingPath);
+        if leads_to_document(target.as_deref().unwrap_or(&id)) {
+            continue;
+        }
         let arguments = shell_item_property(&item, &PKEY_Link_Arguments);
         let bundle_id = auto_switch_id(&id, target.as_deref(), arguments.as_deref());
         apps.push(InstalledApp { name, path: format!("{APPS_FOLDER_PREFIX}{id}"), bundle_id });
     }
     apps.sort_by_key(|app| app.name.to_lowercase());
     apps
+}
+
+/// Installers also put their manuals and web pages in the Start menu.
+fn leads_to_document(target: &str) -> bool {
+    let extension = target.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
+    is_url(target)
+        || matches!(extension.as_deref(), Some("chm" | "htm" | "html" | "md" | "pdf" | "rtf" | "txt" | "url"))
 }
 
 /// Programs that run something else: the window that comes forward is not theirs to claim.
@@ -394,6 +405,16 @@ mod tests {
         let paths: HashSet<&str> = apps.iter().map(|app| app.path.as_str()).collect();
         assert_eq!(paths.len(), apps.len());
         assert!(apps.iter().all(|app| app.bundle_id != "mmc.exe"));
+    }
+
+    #[test]
+    fn tells_documents_from_programs() {
+        for document in [r"C:\Program Files\7-Zip\7-zip.chm", "https://nodejs.org/", r"{6D80}\Git\ReleaseNotes.HTML"] {
+            assert!(leads_to_document(document), "{document}");
+        }
+        for program in [r"C:\Program Files\7-Zip\7zFM.exe", r"{1AC1}\services.msc", "JR.InnoSetup.IDE.6", "Chrome"] {
+            assert!(!leads_to_document(program), "{program}");
+        }
     }
 
     #[test]
