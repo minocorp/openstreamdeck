@@ -7,7 +7,6 @@ A 45-second film in English and Korean. The keys of the deck drive it: Play star
 - `film/phone.py` renders the phone's body in Blender.
 - `editor/` makes a key in the real editor, with made-up settings, and takes a picture after every step. The film shows those.
 - `film/sound.py` makes the music and the sounds with numpy.
-- `storyboard/` holds the plan, and `look/` the still pictures it was made from.
 
 ## Make it
 
