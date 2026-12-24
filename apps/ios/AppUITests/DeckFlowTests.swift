@@ -8,6 +8,7 @@ final class DeckFlowTests: XCTestCase {
         continueAfterFailure = false
         editor = try XCTUnwrap(Editor.fromEnvironment, "Set TEST_RUNNER_OPENSTREAMDECK_EDITOR to the editor URL of a running desktop")
         try? FileManager.default.removeItem(atPath: Editor.release)
+        addTeardownBlock { _ = FileManager.default.createFile(atPath: Editor.release, contents: nil) }
         try await editor.load(title: "Quick", defaultProfile: "p_main")
     }
 
@@ -157,13 +158,14 @@ struct Editor {
         struct State: Decodable {
             struct Config: Decodable { let port: Int? }
             let config: Config
+            let revision: Int
         }
         let state = try JSONDecoder().decode(State.self, from: try await request("GET", "api/state"))
         let port = state.config.port.map { "\"port\": \($0)," } ?? ""
         let config = """
         {"version": 1, \(port) "grid": {"columns": \(grid.columns), "rows": \(grid.rows)}, "default_profile_id": "\(defaultProfile)", "profiles": \(profiles)}
         """
-        _ = try await request("PUT", "api/config", body: Data(config.utf8))
+        _ = try await request("PUT", "api/config", body: Data(config.utf8), headers: ["if-match": "\"\(state.revision)\""])
     }
 
     func pairingURL() async throws -> URL {
@@ -181,10 +183,11 @@ struct Editor {
         _ = try await request("DELETE", "api/devices/\(newest.id)")
     }
 
-    private func request(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
+    private func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> Data {
         var request = URLRequest(url: base.appending(path: path))
         request.httpMethod = method
         request.setValue(key, forHTTPHeaderField: "x-editor-key")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "content-type")
