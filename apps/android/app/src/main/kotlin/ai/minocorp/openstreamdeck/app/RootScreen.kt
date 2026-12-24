@@ -31,6 +31,13 @@ fun RootScreen(model: AppModel) {
         return
     }
 
+    val needsLocalNetwork = uiState.pairingLink != null ||
+        (uiState.current != null && uiState.overlay == AppOverlay.None)
+    LocalNetworkRequest(
+        needed = needsLocalNetwork && !uiState.localNetworkAllowed,
+        onAnswer = model::refreshLocalNetwork,
+    )
+
     val snapshot = renderState?.snapshot
     val images = renderState?.images.orEmpty()
 

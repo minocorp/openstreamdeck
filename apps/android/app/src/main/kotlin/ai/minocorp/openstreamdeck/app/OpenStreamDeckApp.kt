@@ -26,6 +26,7 @@ class OpenStreamDeckApp : Application() {
             snapshotStore = FileDeckCache(File(cacheDir, "DeckSnapshots")),
             networkMonitor = AndroidNetworkMonitor(this),
             imageDecoder = ImageDecoder.Android,
+            isLocalNetworkAllowed = { isLocalNetworkAllowed(this) },
         )
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

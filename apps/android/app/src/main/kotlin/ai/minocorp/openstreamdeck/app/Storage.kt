@@ -3,6 +3,7 @@ package ai.minocorp.openstreamdeck.app
 import ai.minocorp.openstreamdeck.kit.Computer
 import ai.minocorp.openstreamdeck.kit.DeckSession
 import android.content.Context
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.core.content.edit
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
@@ -16,12 +17,17 @@ import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.CharConversionException
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
+import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 
 data class PersistedAppState(
     val computers: List<Computer> = emptyList(),
@@ -62,7 +68,7 @@ private data class StoredAppState(
 )
 
 @Serializable
-private data class StoredTokens(
+internal data class StoredTokens(
     val tokens: Map<String, String> = emptyMap(),
 )
 
@@ -89,81 +95,85 @@ private object AppStateSerializer : Serializer<StoredAppState> {
     }
 }
 
-private class TinkTokenSerializer(
-    private val context: Context,
+/**
+ * The key that seals the tokens. [aead] throws an [IOException] while it cannot be had but may come back, and
+ * replaces it only when what it sealed is lost for good.
+ */
+internal fun interface TokenKey {
+    fun aead(): Aead
+}
+
+internal class TokenSerializer(
+    private val key: TokenKey,
 ) : Serializer<StoredTokens> {
     private val associatedData = "ai.minocorp.openstreamdeck.tokens".encodeToByteArray()
-
-    @Volatile
-    private var cachedAead: Aead? = null
 
     override val defaultValue: StoredTokens = StoredTokens()
 
     override suspend fun readFrom(input: InputStream): StoredTokens {
         val encrypted = input.readBytes()
         if (encrypted.isEmpty()) return defaultValue
+        val aead = key.aead()
         return try {
-            val plaintext = aead().decrypt(encrypted, associatedData).decodeToString()
-            storageJson.decodeFromString<StoredTokens>(plaintext)
-        } catch (error: Exception) {
-            resetKeyset()
+            storageJson.decodeFromString<StoredTokens>(aead.decrypt(encrypted, associatedData).decodeToString())
+        } catch (error: GeneralSecurityException) {
             throw CorruptionException("Unable to decrypt stored tokens", error)
+        } catch (error: SerializationException) {
+            throw CorruptionException("Corrupt stored tokens", error)
         }
     }
 
     override suspend fun writeTo(t: StoredTokens, output: OutputStream) {
         val plaintext = storageJson.encodeToString(t).encodeToByteArray()
-        val encrypted = try {
-            aead().encrypt(plaintext, associatedData)
-        } catch (_: GeneralSecurityException) {
-            resetKeyset()
-            aead().encrypt(plaintext, associatedData)
-        }
-        output.write(encrypted)
+        output.write(key.aead().encrypt(plaintext, associatedData))
+    }
+}
+
+/** Whether a failure to open the keyset means it can never be opened again, rather than not right now. */
+internal fun isKeysetLost(error: Throwable, masterKeyExists: Boolean): Boolean =
+    !masterKeyExists || generateSequence(error) { it.cause }.any {
+        it is AEADBadTagException || it is KeyPermanentlyInvalidatedException || it is CharConversionException
     }
 
-    private fun aead(): Aead {
-        cachedAead?.let { return it }
-        synchronized(this) {
-            cachedAead?.let { return it }
-            AeadConfig.register()
-            val built = try {
-                buildAead()
-            } catch (_: Exception) {
-                // Recover cleanly from Android 15/16 OEM Keystore InvalidKeyException / corrupt keysets.
-                resetKeysetLocked()
-                buildAead()
-            }
-            cachedAead = built
-            return built
+/** A Tink keyset, itself sealed by a key in the Android Keystore. */
+private class KeystoreTokenKey(
+    private val context: Context,
+) : TokenKey {
+    private var cached: Aead? = null
+
+    @Synchronized
+    override fun aead(): Aead {
+        cached?.let { return it }
+        AeadConfig.register()
+        val built = try {
+            build()
+        } catch (error: Exception) {
+            if (!isKeysetLost(error, masterKeyExists())) throw IOException("The token key is unavailable", error)
+            context.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit(commit = true) { clear() }
+            build()
         }
+        cached = built
+        return built
     }
 
-    private fun buildAead(): Aead {
-        val handle = AndroidKeysetManager.Builder()
+    private fun build(): Aead =
+        AndroidKeysetManager.Builder()
             .withSharedPref(context, KEYSET_NAME, KEYSET_PREFS)
             .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
-            .withMasterKeyUri(MASTER_KEY_URI)
+            .withMasterKeyUri("android-keystore://$MASTER_KEY_ALIAS")
             .build()
             .keysetHandle
-        return handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
-    }
+            .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
 
-    private fun resetKeyset() {
-        synchronized(this) {
-            resetKeysetLocked()
-        }
-    }
+    // A Keystore that cannot answer says nothing about the key being gone.
+    private fun masterKeyExists(): Boolean = runCatching {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(MASTER_KEY_ALIAS)
+    }.getOrDefault(true)
 
-    private fun resetKeysetLocked() {
-        cachedAead = null
-        context.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit(commit = true) { clear() }
-    }
-
-    companion object {
-        private const val KEYSET_NAME = "openstreamdeck_token_keyset"
-        private const val KEYSET_PREFS = "openstreamdeck_token_keyset_prefs"
-        private const val MASTER_KEY_URI = "android-keystore://ai_minocorp_openstreamdeck_master_key"
+    private companion object {
+        const val KEYSET_NAME = "openstreamdeck_token_keyset"
+        const val KEYSET_PREFS = "openstreamdeck_token_keyset_prefs"
+        const val MASTER_KEY_ALIAS = "ai_minocorp_openstreamdeck_master_key"
     }
 }
 
@@ -177,7 +187,7 @@ class DataStoreAppStore(context: Context) : AppStore {
     )
 
     private val tokenStore: DataStore<StoredTokens> = DataStoreFactory.create(
-        serializer = TinkTokenSerializer(appContext),
+        serializer = TokenSerializer(KeystoreTokenKey(appContext)),
         corruptionHandler = ReplaceFileCorruptionHandler { StoredTokens() },
         produceFile = { File(appContext.filesDir, "datastore/tokens.enc") },
     )

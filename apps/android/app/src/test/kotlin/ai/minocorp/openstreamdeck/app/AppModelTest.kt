@@ -13,12 +13,14 @@ import deck.v1.ShowProfile
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppModelTest {
@@ -64,9 +66,10 @@ class AppModelTest {
     }
 
     private fun TestScope.createModel(
-        store: FakeAppStore,
+        store: AppStore,
         snapshotStore: FakeSnapshotStore = FakeSnapshotStore(),
         onSessionCreated: ((deviceName: String, initialSnapshot: ShowProfile?) -> Unit)? = null,
+        isLocalNetworkAllowed: () -> Boolean = { true },
     ): AppModel {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         return AppModel(
@@ -77,6 +80,7 @@ class AppModelTest {
             snapshotStore = snapshotStore,
             imageDecoder = ImageDecoder.None,
             decodeDispatcher = dispatcher,
+            isLocalNetworkAllowed = isLocalNetworkAllowed,
             sessionFactory = { computer, credential, deviceName, initialSnapshot, onWelcome ->
                 onSessionCreated?.invoke(deviceName, initialSnapshot)
                 DeckSession(
@@ -226,5 +230,53 @@ class AppModelTest {
         model.closeOverlay()
         assertEquals(AppOverlay.None, model.uiState.value.overlay)
         assertNull(model.uiState.value.pairingLink)
+        // The screen is still fading out, and must not bring the camera and its prompt back.
+        assertFalse(model.uiState.value.isScanning)
+    }
+
+    @Test
+    fun staysOffTheLocalNetworkUntilAllowed() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "PC 1", listOf("10.0.0.1"), 1234, ByteArray(32))
+        val store = FakeAppStore(
+            state = PersistedAppState(computers = listOf(computer), currentId = computer.id),
+            tokens = mutableMapOf(computer.id to "tok"),
+        )
+        var allowed = false
+        var sessions = 0
+        val model = createModel(store, onSessionCreated = { _, _ -> sessions += 1 }, isLocalNetworkAllowed = { allowed })
+
+        model.setActive(true)
+        model.openDeepLink(
+            "openstreamdeck://pair?id=${"4".repeat(32)}&host=10.0.0.2&port=9&fp=${"5".repeat(64)}&code=${"6".repeat(32)}",
+        )
+        assertEquals(0, sessions)
+        assertFalse(model.uiState.value.localNetworkAllowed)
+        assertEquals(AppOverlay.AddComputer, model.uiState.value.overlay)
+
+        allowed = true
+        model.refreshLocalNetwork()
+        assertEquals(1, sessions)
+        assertTrue(model.uiState.value.localNetworkAllowed)
+    }
+
+    @Test
+    fun waitsForTheTokenRatherThanConnectingWithoutIt() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "PC 1", listOf("10.0.0.1"), 1234, ByteArray(32))
+        var failures = 2
+        val store = object : AppStore by FakeAppStore(
+            state = PersistedAppState(computers = listOf(computer), currentId = computer.id),
+        ) {
+            override suspend fun tokenFor(desktopId: String): String {
+                if (failures-- > 0) throw IOException("The token key is unavailable")
+                return "tok"
+            }
+        }
+        var sessions = 0
+        val model = createModel(store, onSessionCreated = { _, _ -> sessions += 1 })
+
+        model.setActive(true)
+        assertEquals(0, sessions)
+        advanceTimeBy(2_000)
+        assertEquals(1, sessions)
     }
 }

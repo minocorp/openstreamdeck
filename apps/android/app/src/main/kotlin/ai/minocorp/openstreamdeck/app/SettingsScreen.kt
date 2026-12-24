@@ -5,6 +5,7 @@ import ai.minocorp.openstreamdeck.ui.ComputerRow
 import ai.minocorp.openstreamdeck.ui.ComputerStatus
 import ai.minocorp.openstreamdeck.ui.ComputerStatusBadge
 import ai.minocorp.openstreamdeck.ui.DeckSpacing
+import android.os.Vibrator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -86,6 +88,8 @@ private fun SettingsRootScreen(
     snapshot: DeckSession.Snapshot?,
 ) {
     var editingDeviceName by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val hasVibrator = remember(context) { context.getSystemService(Vibrator::class.java)?.hasVibrator() == true }
 
     BackHandler { model.closeOverlay() }
 
@@ -178,31 +182,31 @@ private fun SettingsRootScreen(
                     ) {
                         Text(stringResource(R.string.keep_screen_on))
                     }
-                    SettingsDivider()
-                    ListItem(
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.hapticsEnabled,
-                                onCheckedChange = null,
-                            )
-                        },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.toggleable(
-                            value = uiState.hapticsEnabled,
-                            role = Role.Switch,
-                            onValueChange = model::setHapticsEnabled,
-                        ),
-                    ) {
-                        Text(stringResource(R.string.haptic_feedback))
+                    if (hasVibrator) {
+                        SettingsDivider()
+                        ListItem(
+                            trailingContent = {
+                                Switch(
+                                    checked = uiState.hapticsEnabled,
+                                    onCheckedChange = null,
+                                )
+                            },
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.toggleable(
+                                value = uiState.hapticsEnabled,
+                                role = Role.Switch,
+                                onValueChange = model::setHapticsEnabled,
+                            ),
+                        ) {
+                            Text(stringResource(R.string.haptic_feedback))
+                        }
                     }
                     SettingsDivider()
                     ListItem(
-                        trailingContent = {
+                        supportingContent = {
                             Text(
                                 text = uiState.effectiveDeviceName,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
@@ -372,12 +376,10 @@ private fun ComputerDetailScreen(
             item(key = "info") {
                 SettingsGroupCard {
                     ListItem(
-                        trailingContent = {
+                        supportingContent = {
                             Text(
                                 text = displayName,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
@@ -470,19 +472,15 @@ private fun ComputerDetailScreen(
     }
 }
 
-private val OPEN_SOURCE_LICENSES = listOf(
-    "AndroidX (Compose, CameraX, DataStore, Lifecycle)" to "Apache-2.0",
-    "Google Tink" to "Apache-2.0",
-    "Kotlin & Kotlinx (Coroutines, Serialization)" to "Apache-2.0",
-    "OkHttp & Okio" to "Apache-2.0",
-    "Square Wire" to "Apache-2.0",
-    "zxing-cpp" to "Apache-2.0",
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LicensesScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    // Written by the build from the dependencies of the app.
+    val paragraphs = remember(context) {
+        context.assets.open("licenses.txt").bufferedReader().use { it.readText() }.split("\n\n")
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -514,22 +512,13 @@ private fun LicensesScreen(onBack: () -> Unit) {
                 bottom = DeckSpacing.xl,
             ),
         ) {
-            item {
-                SettingsGroupCard {
-                    OPEN_SOURCE_LICENSES.forEachIndexed { index, (name, license) ->
-                        ListItem(
-                            trailingContent = {
-                                Text(license, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            },
-                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-                        ) {
-                            Text(name)
-                        }
-                        if (index < OPEN_SOURCE_LICENSES.lastIndex) {
-                            SettingsDivider()
-                        }
-                    }
-                }
+            items(paragraphs) { paragraph ->
+                Text(
+                    text = paragraph,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = DeckSpacing.md),
+                )
             }
         }
     }

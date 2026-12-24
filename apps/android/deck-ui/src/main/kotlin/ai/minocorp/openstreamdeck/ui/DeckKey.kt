@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,10 +65,12 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
@@ -100,6 +104,9 @@ sealed interface DeckKeyStatus {
 
 private const val CORNER_RATIO = 0.2237f
 private const val MINIMUM_TEXT_SP = 10f
+private val SMALLEST_WORD = 7.dp
+private val LINE_HEIGHT = 1.25.em
+private val WORD_BREAKS = Regex("[\\s\\p{IsIdeographic}\\p{IsHiragana}\\p{IsKatakana}]+|(?<=-)")
 
 @Composable
 fun DeckKey(
@@ -110,6 +117,8 @@ fun DeckKey(
     isFolder: Boolean = false,
     role: DeckKeyRole = DeckKeyRole.Action,
     status: DeckKeyStatus = DeckKeyStatus.Idle,
+    /** What a screen reader calls a key that has no title. */
+    untitledName: String = "",
     enabled: Boolean = true,
     onClick: () -> Unit = {},
 ) {
@@ -169,7 +178,7 @@ fun DeckKey(
         label = "deckKeyAlpha",
     )
 
-    val labelText = title.ifEmpty { stringResource(R.string.deck_ui_button) }
+    val labelText = title.ifEmpty { untitledName }
     val statusDescription = when (status) {
         DeckKeyStatus.Idle -> ""
         DeckKeyStatus.Running -> stringResource(R.string.deck_ui_running)
@@ -212,6 +221,7 @@ fun DeckKey(
         val folderInset = max(6.dp, (sideValue * 0.11f).roundToInt().dp)
         val titleSize = (sideValue * 0.11f).coerceIn(MINIMUM_TEXT_SP, 20f)
         val bigTitleSize = (sideValue * 0.18f).coerceIn(MINIMUM_TEXT_SP, 36f)
+        val smallestTitle = (titleSize * 0.75f).coerceAtLeast(MINIMUM_TEXT_SP)
 
         val isFailed = status is DeckKeyStatus.Failed
         val isTextOnly = icon is DeckKeyIcon.None
@@ -265,214 +275,235 @@ fun DeckKey(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .size(side)
-                .clip(shape)
-                .background(fill)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    enabled = enabled,
-                    onClick = onClick,
-                ),
-        ) {
-            if (coverBitmap != null) {
-                CoverArt(
-                    bitmap = coverBitmap,
-                    side = side,
-                    hasCaption = caption != null,
-                    status = status,
-                )
-            }
+        // Text that sizes itself keeps its old size when only the key around it changes.
+        key(side) {
+            Box(
+                modifier = Modifier
+                    .size(side)
+                    .clip(shape)
+                    .background(fill)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        enabled = enabled,
+                        onClick = onClick,
+                    ),
+            ) {
+                if (coverBitmap != null) {
+                    CoverArt(
+                        bitmap = coverBitmap,
+                        side = side,
+                        hasCaption = caption != null,
+                        status = status,
+                    )
+                }
 
-            when {
-                isTextOnly && status == DeckKeyStatus.Idle -> {
-                    if (caption != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(pad),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = caption,
-                                color = captionColor,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                autoSize = TextAutoSize.StepBased(
-                                    minFontSize = MINIMUM_TEXT_SP.sp,
-                                    maxFontSize = bigTitleSize.sp,
-                                    stepSize = 1.sp,
-                                ),
-                            )
+                when {
+                    isTextOnly && status == DeckKeyStatus.Idle -> {
+                        if (caption != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(pad),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val fit = fitCaption(caption, bigTitleSize, FontWeight.Bold, side - pad * 2, lines = 3)
+                                Text(
+                                    text = caption,
+                                    color = captionColor,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = fit.lines,
+                                    overflow = TextOverflow.Ellipsis,
+                                    autoSize = shrinking(from = fit.size, to = MINIMUM_TEXT_SP),
+                                    lineHeight = LINE_HEIGHT,
+                                )
+                            }
                         }
                     }
-                }
-                coverBitmap != null && status == DeckKeyStatus.Idle -> {
-                    if (caption != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(
-                                    start = horizontalPad,
-                                    end = horizontalPad,
-                                    bottom = pad,
-                                ),
-                            contentAlignment = Alignment.BottomCenter,
-                        ) {
-                            Text(
-                                text = caption,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                style = LocalTextStyle.current.copy(
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.65f),
-                                        offset = Offset(0f, 1.5f),
-                                        blurRadius = 4f,
+                    coverBitmap != null && status == DeckKeyStatus.Idle -> {
+                        if (caption != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        start = horizontalPad,
+                                        end = horizontalPad,
+                                        bottom = pad,
                                     ),
-                                ),
-                                autoSize = TextAutoSize.StepBased(
-                                    minFontSize = (titleSize * 0.75f).coerceAtLeast(MINIMUM_TEXT_SP).sp,
-                                    maxFontSize = titleSize.sp,
-                                    stepSize = 1.sp,
-                                ),
-                            )
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                val fit = fitCaption(caption, titleSize, FontWeight.SemiBold, side - horizontalPad * 2, lines = 2)
+                                Text(
+                                    text = caption,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = fit.lines,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = LocalTextStyle.current.copy(
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 0.65f),
+                                            offset = Offset(0f, 1.5f),
+                                            blurRadius = 4f,
+                                        ),
+                                    ),
+                                    autoSize = shrinking(from = fit.size, to = smallestTitle),
+                                    lineHeight = LINE_HEIGHT,
+                                )
+                            }
                         }
                     }
-                }
-                else -> {
-                    val verticalSpacing = max(2.dp, (sideValue * 0.04f).roundToInt().dp)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = horizontalPad, vertical = pad),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-                    ) {
-                        BoxWithConstraints(
+                    else -> {
+                        val verticalSpacing = max(2.dp, (sideValue * 0.04f).roundToInt().dp)
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxSize()
+                                .padding(horizontal = horizontalPad, vertical = pad),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(verticalSpacing),
                         ) {
-                            val availW = maxWidth.value
-                            val availH = maxHeight.value
-                            val fittedGlyph = mathMin(
-                                maxGlyphSize,
-                                mathMin(availH * 0.78f, availW * 0.72f),
-                            ).coerceAtLeast(12f).dp
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val availW = maxWidth.value
+                                val availH = maxHeight.value
+                                val fittedGlyph = mathMin(
+                                    maxGlyphSize,
+                                    mathMin(availH * 0.78f, availW * 0.72f),
+                                ).coerceAtLeast(12f).dp
 
-                            Crossfade(
-                                targetState = status,
-                                animationSpec = tween(durationMillis = if (reduceMotion) 0 else 200),
-                                label = "deckKeyCenter",
-                            ) { currentStatus ->
-                                Box(contentAlignment = Alignment.Center) {
-                                    when (currentStatus) {
-                                        DeckKeyStatus.Idle -> KeyArtwork(
-                                            icon = icon,
-                                            availableWidth = availW,
-                                            availableHeight = availH,
-                                            maxGlyphSize = maxGlyphSize,
-                                            glyphSize = fittedGlyph,
-                                            tint = if (role == DeckKeyRole.Navigation) {
-                                                Color.White.copy(alpha = 0.88f)
-                                            } else {
-                                                onFill
-                                            },
-                                        )
-                                        DeckKeyStatus.Running -> {
-                                            val largeSpinner = availH >= 44f && sideValue >= 80f
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(if (largeSpinner) 30.dp else 20.dp),
-                                                color = onFill,
-                                                strokeWidth = if (largeSpinner) 3.dp else 2.25.dp,
+                                Crossfade(
+                                    targetState = status,
+                                    animationSpec = tween(durationMillis = if (reduceMotion) 0 else 200),
+                                    label = "deckKeyCenter",
+                                ) { currentStatus ->
+                                    Box(contentAlignment = Alignment.Center) {
+                                        when (currentStatus) {
+                                            DeckKeyStatus.Idle -> KeyArtwork(
+                                                icon = icon,
+                                                availableWidth = availW,
+                                                availableHeight = availH,
+                                                maxGlyphSize = maxGlyphSize,
+                                                glyphSize = fittedGlyph,
+                                                tint = if (role == DeckKeyRole.Navigation) {
+                                                    Color.White.copy(alpha = 0.88f)
+                                                } else {
+                                                    onFill
+                                                },
+                                            )
+                                            DeckKeyStatus.Running -> {
+                                                val largeSpinner = availH >= 44f && sideValue >= 80f
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(if (largeSpinner) 30.dp else 20.dp),
+                                                    color = onFill,
+                                                    strokeWidth = if (largeSpinner) 3.dp else 2.25.dp,
+                                                )
+                                            }
+                                            DeckKeyStatus.Succeeded -> Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = if (background == null && coverBitmap == null) DeckColor.success else onFill,
+                                                modifier = Modifier.size(fittedGlyph),
+                                            )
+                                            is DeckKeyStatus.Failed -> Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(fittedGlyph),
                                             )
                                         }
-                                        DeckKeyStatus.Succeeded -> Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = if (background == null && coverBitmap == null) DeckColor.success else onFill,
-                                            modifier = Modifier.size(fittedGlyph),
-                                        )
-                                        is DeckKeyStatus.Failed -> Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(fittedGlyph),
-                                        )
                                     }
                                 }
                             }
-                        }
 
-                        if (caption != null) {
-                            Text(
-                                text = caption,
-                                color = captionColor,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                autoSize = TextAutoSize.StepBased(
-                                    minFontSize = (titleSize * 0.75f).coerceAtLeast(MINIMUM_TEXT_SP).sp,
-                                    maxFontSize = titleSize.sp,
-                                    stepSize = 1.sp,
-                                ),
-                            )
+                            if (caption != null) {
+                                val fit = fitCaption(caption, titleSize, FontWeight.SemiBold, side - horizontalPad * 2, lines = 2)
+                                Text(
+                                    text = caption,
+                                    color = captionColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = fit.lines,
+                                    overflow = TextOverflow.Ellipsis,
+                                    autoSize = shrinking(from = fit.size, to = smallestTitle),
+                                    lineHeight = LINE_HEIGHT,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (isFolder) {
-                val chevronSize = max(9.dp, (titleSize * 1.05f).dp)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(folderInset),
-                ) {
-                    if (coverBitmap != null) {
+                if (isFolder) {
+                    val chevronSize = max(9.dp, (titleSize * 1.05f).dp)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(folderInset),
+                    ) {
+                        if (coverBitmap != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .offset(y = 1.dp)
+                                    .size(chevronSize),
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .offset(y = 1.dp)
-                                .size(chevronSize),
+                            tint = onFill.copy(alpha = 0.85f),
+                            modifier = Modifier.size(chevronSize),
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = onFill.copy(alpha = 0.85f),
-                        modifier = Modifier.size(chevronSize),
+                }
+
+                if (isPressed && enabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(pressedTint),
                     )
                 }
-            }
 
-            if (isPressed && enabled) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(pressedTint),
+                        .border(width = 0.75.dp, brush = hairlineBrush, shape = shape),
                 )
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(width = 0.75.dp, brush = hairlineBrush, shape = shape),
-            )
         }
     }
 }
+
+private class CaptionFit(val size: Float, val lines: Int)
+
+/** The size, at most [size], at which no word of the caption is broken over two lines. */
+@Composable
+private fun fitCaption(caption: String, size: Float, weight: FontWeight, width: Dp, lines: Int): CaptionFit {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = LocalTextStyle.current.copy(fontWeight = weight)
+    return remember(caption, size, width, lines, style, density) {
+        // Chinese and Japanese may break between any two characters.
+        val words = caption.split(WORD_BREAKS).filter { it.isNotEmpty() }
+        val available = with(density) { width.roundToPx() }
+        val smallest = with(density) { SMALLEST_WORD.toSp().value }
+        fun isTooWide(at: Float) =
+            words.any { measurer.measure(it, style.copy(fontSize = at.sp), maxLines = 1).size.width > available }
+        var fitted = size
+        while (fitted > smallest && isTooWide(fitted)) fitted -= 0.5f
+        CaptionFit(fitted, if (isTooWide(fitted)) 1 else lines)
+    }
+}
+
+private fun shrinking(from: Float, to: Float): TextAutoSize =
+    TextAutoSize.StepBased(minFontSize = mathMin(from, to).sp, maxFontSize = from.sp, stepSize = 0.5.sp)
 
 @Composable
 private fun CoverArt(

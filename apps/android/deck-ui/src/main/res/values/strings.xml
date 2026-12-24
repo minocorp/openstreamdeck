@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="deck_ui_button">Button</string>
     <string name="deck_ui_opens_folder">Opens folder</string>
     <string name="deck_ui_closes_folder">Closes folder</string>
     <string name="deck_ui_running">Running</string>
