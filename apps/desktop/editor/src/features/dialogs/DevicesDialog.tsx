@@ -47,6 +47,7 @@ export function DevicesDialog(props: {
   const [joined, setJoined] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const active = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
 
   const start = useCallback(async () => {
     setStarting(true);
@@ -114,7 +115,7 @@ export function DevicesDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[min(420px,calc(100vw-32px))]">
+      <DialogContent ref={content} initialFocus={content} className="w-[min(420px,calc(100vw-32px))]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <DeckMark className="size-5" />
@@ -195,7 +196,7 @@ export function DevicesDialog(props: {
 }
 
 const DOWNLOADS = [
-  { label: "openstreamdeck.com/#download", url: "https://openstreamdeck.com/#download" },
+  { label: "openstreamdeck.com", url: "https://openstreamdeck.com/#download" },
   { label: "App Store", url: "https://apps.apple.com/app/id6849752879" },
   { label: "Android", url: "https://openstreamdeck.com/download/android" },
 ];
