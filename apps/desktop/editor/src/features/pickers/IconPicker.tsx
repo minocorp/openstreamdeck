@@ -35,21 +35,13 @@ function useIcons(): { icons: Record<string, string> | null; failed: boolean; re
   return { icons, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
-export function BuiltinGlyph({ name, className }: { name: string; className?: string }) {
-  const { icons } = useIcons();
-  const body = icons?.[name];
-  if (!body) return null;
-  return <svg className={cn("size-4 shrink-0", className)} viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" dangerouslySetInnerHTML={{ __html: body }} />;
-}
-
 type PickerTab = IconCategoryId | "all";
 
-export function IconPicker({ button, onPick }: { button: Button; onPick: (name: string) => void }) {
+export function IconPicker({ button, value, onPick }: { button: Button; value: string | undefined; onPick: (name: string) => void }) {
   const { icons, failed, retry } = useIcons();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<PickerTab>("essentials");
 
-  const value = button.icon?.type === "builtin" ? button.icon.name : undefined;
   const all = useMemo(() => (icons ? Object.keys(icons) : []), [icons]);
   const searching = query.trim().length > 0;
   const suggested = useMemo(() => (searching ? [] : suggestIcons(button, all).slice(0, 7)), [button, all, searching]);

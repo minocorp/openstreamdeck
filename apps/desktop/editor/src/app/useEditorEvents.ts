@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyStatus } from "@/features/deck/KeyFace";
 import type { DeviceInfo } from "@/generated/DeviceInfo";
+import type { Preview } from "@/generated/Preview";
 import { api, subscribeEvents } from "@/lib/api";
 
 export function useEditorEvents(options: {
   canPostEvents: boolean;
   setActiveProfileId: (id: string) => void;
+  setPreviews: (previews: Record<string, Preview>) => void;
   setCanPostEvents: (allowed: boolean) => void;
   setOpensAtLogin: (enabled: boolean) => void;
   setAvailableUpdate: (version: string | null) => void;
@@ -14,6 +16,7 @@ export function useEditorEvents(options: {
   const {
     canPostEvents,
     setActiveProfileId,
+    setPreviews,
     setCanPostEvents,
     setOpensAtLogin,
     setAvailableUpdate,
@@ -36,6 +39,8 @@ export function useEditorEvents(options: {
         setDevices(event.devices);
       } else if (event.type === "active_profile_changed") {
         setActiveProfileId(event.profile_id);
+      } else if (event.type === "previews_changed") {
+        setPreviews(event.previews);
       } else if (event.type === "settings_changed") {
         setOpensAtLogin(event.opens_at_login);
         setCanPostEvents(event.can_post_events);
@@ -63,7 +68,7 @@ export function useEditorEvents(options: {
       for (const timer of timers.values()) window.clearTimeout(timer);
       timers.clear();
     };
-  }, [refreshDevices, setActiveProfileId, setCanPostEvents, setOpensAtLogin, setAvailableUpdate]);
+  }, [refreshDevices, setActiveProfileId, setPreviews, setCanPostEvents, setOpensAtLogin, setAvailableUpdate]);
 
   useEffect(() => {
     window.addEventListener("osd:open-pair", onOpenPair);

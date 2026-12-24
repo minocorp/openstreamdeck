@@ -35,8 +35,8 @@ describe("apps", () => {
       action: { type: "open", target: "/Applications/Safari.app" },
       icon: { type: "app_icon" },
     });
-    expect(makeOpenKey("/Users/mino/Docs", "Docs")).toEqual({
-      title: "Docs",
+    expect(makeOpenKey("/Users/mino/Docs")).toEqual({
+      title: "",
       action: { type: "open", target: "/Users/mino/Docs" },
       icon: undefined,
     });

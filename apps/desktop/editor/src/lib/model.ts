@@ -64,22 +64,17 @@ export function countButtons(button: Button): number {
   return (button.folder?.pages ?? []).flatMap((page) => page.buttons).reduce((total, inner) => total + 1 + countButtons(inner), 0);
 }
 
-export function allIds(config: Config): Set<string> {
-  const ids = new Set<string>();
-  const visit = (pages: Page[]) => {
-    for (const button of pages.flatMap((page) => page.buttons)) {
-      ids.add(button.id);
-      if (button.folder) visit(button.folder.pages);
-    }
-  };
-  for (const profile of config.profiles) {
-    ids.add(profile.id);
-    visit(profile.pages);
-  }
-  return ids;
+export function allButtons(config: Config): Button[] {
+  const visit = (pages: Page[]): Button[] =>
+    pages.flatMap((page) => page.buttons).flatMap((button) => [button, ...visit(button.folder?.pages ?? [])]);
+  return config.profiles.flatMap((profile) => visit(profile.pages));
 }
 
-export function newId(prefix: string, taken: Set<string>): string {
+export function allIds(config: Config): Set<string> {
+  return new Set([...config.profiles, ...allButtons(config)].map(({ id }) => id));
+}
+
+function newId(prefix: string, taken: Set<string>): string {
   for (;;) {
     const bytes = crypto.getRandomValues(new Uint8Array(6));
     const id = prefix + "_" + Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0")).join("").slice(0, 10);
@@ -91,7 +86,7 @@ export function newId(prefix: string, taken: Set<string>): string {
 }
 
 // A copy with fresh ids all the way down, so it can sit next to the original.
-export function cloneButton(button: Button, taken: Set<string>): Button {
+function cloneButton(button: Button, taken: Set<string>): Button {
   const copy: Button = { ...button, id: newId("b", taken) };
   if (button.folder) copy.folder = { pages: button.folder.pages.map((page) => ({ buttons: page.buttons.map((inner) => cloneButton(inner, taken)) })) };
   return copy;
@@ -135,7 +130,7 @@ export function removeButtons(config: Config, ids: Iterable<string>): Config {
   return mapProfiles(config, (pages) => transform(pages, (button) => (set.has(button.id) ? null : button)));
 }
 
-export function groupButtonsIntoFolder(config: Config, place: Place, ids: string[], title: string): { config: Config; id: string } | null {
+export function groupButtonsIntoFolder(config: Config, place: Place, ids: string[]): { config: Config; id: string } | null {
   const pages = pagesAt(config, place);
   if (!pages) return null;
   const set = new Set(ids);
@@ -158,7 +153,7 @@ export function groupButtonsIntoFolder(config: Config, place: Place, ids: string
   const folderButton: Button = {
     id: folderId,
     slot: anchor.button.slot,
-    title,
+    title: "",
     folder: { pages: folderPages },
   };
   const stripped = removeButtons(config, picked.map(({ button }) => button.id));
@@ -168,10 +163,10 @@ export function groupButtonsIntoFolder(config: Config, place: Place, ids: string
   return { config: next, id: folderId };
 }
 
-export function copyButtonToProfile(config: Config, id: string, targetProfileId: string): { config: Config; id: string } | null {
+export function copyButtonToProfile(config: Config, id: string, targetProfileId: string): { config: Config; ids: string[] } | null {
   const source = findButton(config, id);
   if (!source || !profileOf(config, targetProfileId)) return null;
-  return insertCopy(config, { profileId: targetProfileId, folders: [] }, source, { page: 0, slot: 0 });
+  return insertCopies(config, { profileId: targetProfileId, folders: [] }, [source], { page: 0, slot: 0 });
 }
 
 export function moveButtonToPage(config: Config, place: Place, id: string, targetPage: number): Config | null {
@@ -203,7 +198,7 @@ function mapPagesAt(pages: Page[], folders: string[], update: (pages: Page[]) =>
   }));
 }
 
-export function updatePagesAt(config: Config, place: Place, update: (pages: Page[]) => Page[]): Config {
+function updatePagesAt(config: Config, place: Place, update: (pages: Page[]) => Page[]): Config {
   return {
     ...config,
     profiles: config.profiles.map((profile) =>
@@ -227,7 +222,7 @@ function put(pages: Page[], button: Button, first: number, size: number, start: 
   return { pages: next, cell };
 }
 
-export function addButton(config: Config, place: Place, cell: Cell, init: NewButton = { title: "" }): { config: Config; id: string } | null {
+export function addButton(config: Config, place: Place, cell: Cell, init: NewButton): { config: Config; id: string } | null {
   const pages = pagesAt(config, place);
   const page = pages?.[cell.page];
   if (!page || cell.slot < firstSlot(place) || cell.slot >= cellCount(config.grid) || buttonAt(page, cell.slot)) return null;
@@ -238,18 +233,37 @@ export function addButton(config: Config, place: Place, cell: Cell, init: NewBut
   return { config: next, id };
 }
 
-// Places a copy of `button` at or after `start`: used by duplicate and paste.
-export function insertCopy(config: Config, place: Place, button: Button, start: Cell): { config: Config; id: string } | null {
-  if (!pagesAt(config, place)) return null;
-  const copy = cloneButton(button, allIds(config));
-  const next = updatePagesAt(config, place, (pages) => put(pages, copy, firstSlot(place), cellCount(config.grid), start).pages);
-  return { config: next, id: copy.id };
+// Places copies of the keys at or after `start`, one after another: used by duplicate and paste.
+export function insertCopies(config: Config, place: Place, buttons: Button[], start: Cell): { config: Config; ids: string[] } | null {
+  if (!pagesAt(config, place) || buttons.length === 0) return null;
+  const taken = allIds(config);
+  const ids: string[] = [];
+  const next = updatePagesAt(config, place, (pages) => {
+    let from = start;
+    return buttons.reduce((current, button) => {
+      const copy = cloneButton(button, taken);
+      ids.push(copy.id);
+      const placed = put(current, copy, firstSlot(place), cellCount(config.grid), from);
+      from = { page: placed.cell.page, slot: placed.cell.slot + 1 };
+      return placed.pages;
+    }, pages);
+  });
+  return { config: next, ids };
 }
 
-export function duplicateButton(config: Config, id: string): { config: Config; id: string } | null {
-  const found = locateButton(config, id);
-  if (!found) return null;
-  return insertCopy(config, found.place, found.button, { page: found.cell.page, slot: found.cell.slot + 1 });
+// The keys in the order they lie on the deck.
+export function inDeckOrder(config: Config, ids: string[]): { place: Place; cell: Cell; button: Button }[] {
+  return ids
+    .map((id) => locateButton(config, id))
+    .filter((found) => found !== undefined)
+    .sort((a, b) => a.cell.page - b.cell.page || a.cell.slot - b.cell.slot);
+}
+
+export function duplicateButtons(config: Config, ids: string[]): { config: Config; ids: string[] } | null {
+  const found = inDeckOrder(config, ids);
+  const last = found.at(-1);
+  if (!last) return null;
+  return insertCopies(config, last.place, found.map(({ button }) => button), { page: last.cell.page, slot: last.cell.slot + 1 });
 }
 
 export function addPage(config: Config, place: Place): Config {

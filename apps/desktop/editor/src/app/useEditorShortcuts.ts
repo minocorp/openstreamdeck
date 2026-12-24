@@ -16,7 +16,7 @@ export function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable='true']") !== null;
 }
 
-export function onDeck(target: EventTarget | null): boolean {
+function onDeck(target: EventTarget | null): boolean {
   return !(target instanceof HTMLElement) || target === document.body || target.closest("[data-deck]") !== null;
 }
 
@@ -49,7 +49,7 @@ export function useEditorShortcuts(options: {
   setActivePage: (page: number) => void;
   openFolder: (id: string) => void;
   removeSelected: () => void;
-  duplicate: (id: string) => void;
+  duplicate: (ids: string[]) => void;
   runKey: (id: string) => Promise<void>;
   onToggleSettings: () => void;
   onToggleSidebar: () => void;
@@ -133,9 +133,9 @@ export function useEditorShortcuts(options: {
         }
         return;
       }
-      if (command && !event.altKey && singleSelected && letter === "d") {
+      if (command && !event.altKey && validSelected.length > 0 && letter === "d") {
         event.preventDefault();
-        duplicate(singleSelected);
+        duplicate(validSelected);
         return;
       }
       if (command || event.altKey) return;

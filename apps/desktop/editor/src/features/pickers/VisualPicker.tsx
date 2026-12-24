@@ -9,6 +9,7 @@ import type { Icon } from "@/generated/Icon";
 import type { Platform } from "@/generated/Platform";
 import type { Preview } from "@/generated/Preview";
 import { api, describe, imageUrl } from "@/lib/api";
+import { faceOf } from "@/lib/face";
 import { t } from "@/lib/i18n";
 import { Button as UIButton, buttonVariants } from "@/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/ui/tabs";
@@ -32,15 +33,17 @@ export function VisualPicker(props: {
   onError: (message: string) => void;
 }) {
   const { button, preview, platform, canAppIcon, target, onIcon, onError } = props;
-  const [tab, setTab] = useState<VisualTab>(() => tabForIcon(button.icon, canAppIcon));
+  // What the key shows, whether it is its own or follows the action.
+  const { icon } = faceOf(button, preview);
+  const image = preview?.image;
+  const [tab, setTab] = useState<VisualTab>(() => tabForIcon(icon, canAppIcon));
 
   // Keep active tab synced if Undo/Redo or clipboard paste changes the icon externally.
   useEffect(() => {
-    const next = tabForIcon(button.icon, canAppIcon);
-    if (button.icon || (tab === "app_icon" && !canAppIcon)) {
-      setTab(next);
+    if (icon || (tab === "app_icon" && !canAppIcon)) {
+      setTab(tabForIcon(icon, canAppIcon));
     }
-  }, [button.icon?.type, canAppIcon]);
+  }, [icon?.type, canAppIcon]);
 
   const uploadImage = async (file: File | undefined) => {
     if (!file) return;
@@ -72,12 +75,12 @@ export function VisualPicker(props: {
           </div>
 
           <TabsPanel value="builtin" className="pt-2.5">
-            <IconPicker button={button} onPick={(name) => onIcon({ type: "builtin", name })} />
+            <IconPicker button={button} value={icon?.type === "builtin" ? icon.name : undefined} onPick={(name) => onIcon({ type: "builtin", name })} />
           </TabsPanel>
 
           <TabsPanel value="emoji" className="pt-2.5">
             <EmojiPicker
-              value={button.icon?.type === "emoji" ? button.icon.value : ""}
+              value={icon?.type === "emoji" ? icon.value : ""}
               platform={platform}
               onPick={(value, merge) =>
                 onIcon(value ? { type: "emoji", value } : undefined, merge ? "emoji:" + button.id : undefined)
@@ -86,12 +89,12 @@ export function VisualPicker(props: {
           </TabsPanel>
 
           <TabsPanel value="image" className="grid gap-3 pt-2.5">
-            {button.icon?.type === "image" && preview && (
+            {icon?.type === "image" && image && (
               <div className="flex items-center gap-3 rounded-lg border bg-code p-2">
                 <img
-                  src={imageUrl(preview.id)}
+                  src={imageUrl(image.id)}
                   alt=""
-                  className={cn("size-12 shrink-0 rounded-[22.37%] bg-key", preview.covers ? "object-cover" : "object-contain p-1")}
+                  className={cn("size-12 shrink-0 rounded-[22.37%] bg-key", image.covers ? "object-cover" : "object-contain p-1")}
                 />
                 <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">{t.uploadedImage}</span>
               </div>

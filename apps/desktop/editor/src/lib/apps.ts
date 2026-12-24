@@ -67,12 +67,10 @@ export function shortPath(path: string | undefined): string {
   return path.replace(/^\/Users\/[^/]+/, "~").replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "~");
 }
 
-export function makeOpenKey(path: string, fallbackTitle = ""): NewButton {
-  return {
-    title: appName(path) || fallbackTitle,
-    action: { type: "open", target: path },
-    icon: isAppPath(path) ? { type: "app_icon" } : undefined,
-  };
+// An app comes with a name of its own; anything else is named after the action.
+export function makeOpenKey(path: string): NewButton {
+  const name = appName(path);
+  return { title: name, action: { type: "open", target: path }, icon: name ? { type: "app_icon" } : undefined };
 }
 
 export function makeAppKey(app: InstalledApp): NewButton {
