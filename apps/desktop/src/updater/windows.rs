@@ -139,8 +139,6 @@ impl Updater {
             })();
             match outcome {
                 Ok(Some(installer_path)) => {
-                    // Hand the verified installer path back to the host loop so it releases AppMutex and stops
-                    // services before launching the silent Inno Setup installer.
                     (shared.on_install_quit)(Some(installer_path));
                 }
                 Ok(None) => {}
@@ -154,8 +152,8 @@ impl Updater {
     }
 }
 
-/// Launches a previously verified silent installer after services and the single-instance mutex have been released.
-/// Inno Setup starts the new version itself; should it fail, this version comes back.
+/// Launches a verified installer. Inno Setup closes this version if it is still running and starts the new one itself;
+/// should it fail, this version comes back.
 pub fn spawn_installer(path: &Path, data: &Path) -> anyhow::Result<()> {
     let log = format!("/LOG={}", data.join(INSTALL_LOG).display());
     let arguments = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", &log];

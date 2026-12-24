@@ -25,7 +25,6 @@ UninstallDisplayIcon={app}\OpenStreamDeck.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-AppMutex=Local\ai.minocorp.openstreamdeck.running
 CloseApplications=force
 RestartApplications=no
 #if AppArch == "arm64"
@@ -55,3 +54,6 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\OpenStreamDeck.exe"; Description: "{cm:LaunchProgram,OpenStreamDeck}"; Flags: nowait postinstall skipifsilent
 ; Relaunch automatically after a silent self-update.
 Filename: "{app}\OpenStreamDeck.exe"; Flags: nowait skipifnotsilent
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im OpenStreamDeck.exe"; Flags: runhidden; RunOnceId: "Quit"

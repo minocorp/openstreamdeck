@@ -1,4 +1,5 @@
-# Installs a packed OpenStreamDeck, waits until it serves phones and uninstalls it. Run it on a machine without the app.
+# Installs a packed OpenStreamDeck, installs it again over the running app and uninstalls it while it runs, checking that
+# it serves phones in between. Run it on a machine without the app.
 param(
     [Parameter(Mandatory)]
     [string]$Setup
@@ -17,20 +18,26 @@ function Invoke-Silently($program) {
     if ($process.ExitCode -ne 0) { throw "$program exited with $($process.ExitCode)" }
 }
 
+# A silent install starts the app itself.
+function Wait-ForApp {
+    for ($second = 0; $second -lt 60; $second++) {
+        Start-Sleep 1
+        $listening = Get-NetTCPConnection -State Listen -LocalPort 33250 -ErrorAction SilentlyContinue
+        if ($listening) { return $listening[0].OwningProcess }
+    }
+    if (Test-Path $log) { Get-Content $log }
+    throw "OpenStreamDeck did not start serving phones"
+}
+
 if (Test-Path $folder) { throw "OpenStreamDeck is already installed in $folder" }
 Invoke-Silently $Setup
+$first = Wait-ForApp
+Invoke-Silently $Setup
+if ((Wait-ForApp) -eq $first) { throw "Installing over the running app did not replace it" }
 
-# A silent install starts the app itself.
-$listening = $null
-for ($second = 0; $second -lt 60 -and -not $listening; $second++) {
-    Start-Sleep 1
-    $listening = Get-NetTCPConnection -State Listen -LocalPort 33250 -ErrorAction SilentlyContinue
-}
-if (Test-Path $log) { Get-Content $log }
-if (-not $listening) { throw "OpenStreamDeck did not start serving phones" }
+Get-Content $log
 if (Select-String -Path $log -Pattern " ERROR " -Quiet) { throw "OpenStreamDeck logged an error" }
 
-Stop-Process -Name OpenStreamDeck
-Wait-Process -Name OpenStreamDeck -ErrorAction SilentlyContinue
 Invoke-Silently "$folder\unins000.exe"
+if (Get-Process OpenStreamDeck -ErrorAction SilentlyContinue) { throw "The uninstaller left the app running" }
 if (Test-Path "$folder\OpenStreamDeck.exe") { throw "The uninstaller left the app behind" }

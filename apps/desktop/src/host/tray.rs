@@ -127,12 +127,9 @@ pub fn run() -> anyhow::Result<()> {
 
 fn start(paths: Paths) -> anyhow::Result<()> {
     let lang = Lang::system();
-    let mut lock = match Native::single_instance(&paths)? {
-        Some(lock) => Some(lock),
-        None => {
-            tracing::info!("OpenStreamDeck is already running");
-            return Ok(());
-        }
+    let Some(_lock) = Native::single_instance(&paths)? else {
+        tracing::info!("OpenStreamDeck is already running");
+        return Ok(());
     };
     Native::watch_keyboard_layout();
     Native::prepare_shell();
@@ -392,9 +389,6 @@ fn start(paths: Paths) -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::InstallAndQuit(installer_path)) => {
                 EditorWindow::close(&mut editor_window);
                 quit(&services, &mut items, &mut stopped, control_flow);
-                // Drop the single-instance lock BEFORE launching the Windows silent installer so Inno Setup's
-                // AppMutex check never aborts due to a race.
-                let _ = lock.take();
                 #[cfg(target_os = "windows")]
                 if let Some(path) = installer_path
                     && let Err(error) = crate::updater::spawn_installer(&path, &data_dir)
