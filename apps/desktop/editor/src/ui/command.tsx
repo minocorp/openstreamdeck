@@ -24,19 +24,6 @@ function CommandEmpty({ className, ...props }: ComponentProps<typeof CommandPrim
   return <CommandPrimitive.Empty data-slot="command-empty" className={cn("py-6 text-center text-muted-foreground", className)} {...props} />;
 }
 
-function CommandGroup({ className, ...props }: ComponentProps<typeof CommandPrimitive.Group>) {
-  return (
-    <CommandPrimitive.Group
-      data-slot="command-group"
-      className={cn(
-        "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
 function CommandItem({ className, ...props }: ComponentProps<typeof CommandPrimitive.Item>) {
   return (
     <CommandPrimitive.Item
@@ -50,6 +37,4 @@ function CommandItem({ className, ...props }: ComponentProps<typeof CommandPrimi
   );
 }
 
-
-
-export { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList };
+export { Command, CommandEmpty, CommandInput, CommandItem, CommandList };

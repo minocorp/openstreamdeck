@@ -99,18 +99,26 @@ export function normalize(text: string, platform: Platform = "macos"): string | 
   return [...modifiers.filter((modifier) => held.has(modifier)), key].join("+");
 }
 
-function keyName(code: string): string | null {
+function codeName(code: string): string | null {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^F([1-9]|1[0-9])$/.test(code)) return code.toLowerCase();
   return CODES[code] ?? null;
 }
 
-export function fromEvent(
-  event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
-  platform: Platform = "macos",
-): string | null {
-  const key = keyName(event.code);
+type Press = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+
+// The character the user's layout types, so that Z stays Z on QWERTZ. Where Alt, Shift on a digit or another
+// script change the character, the physical key decides.
+function keyName({ key, code, altKey, shiftKey }: Press): string | null {
+  const typed = key.toLowerCase();
+  const layout =
+    !altKey && !(shiftKey && code.startsWith("Digit")) && typed.length === 1 && (/[a-z]/.test(typed) || SYMBOLS.includes(typed));
+  return layout ? typed : codeName(code);
+}
+
+export function fromEvent(event: Press, platform: Platform = "macos"): string | null {
+  const key = keyName(event);
   if (key === null) return null;
   const meta = platform === "windows" ? "win" : "cmd";
   const held = [event.metaKey && meta, event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift"];

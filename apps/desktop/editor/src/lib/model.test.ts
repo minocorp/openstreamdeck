@@ -8,11 +8,12 @@ import {
   changedButton,
   copyButtonToProfile,
   countButtons,
-  duplicateButton,
+  duplicateButtons,
   duplicateProfile,
   findButton,
   groupButtonsIntoFolder,
-  insertCopy,
+  inDeckOrder,
+  insertCopies,
   locateButton,
   moveButton,
   moveButtonToPage,
@@ -56,6 +57,7 @@ function sample(): Config {
 
 const root: Place = { profileId: "p1", folders: [] };
 const folder: Place = { profileId: "p1", folders: ["f"] };
+const blank = { title: "" };
 const cells = (config: Config, place = root, page = 0) => pagesAt(config, place)?.[page]?.buttons.map((button) => button.id + "@" + button.slot);
 
 describe("model", () => {
@@ -80,10 +82,10 @@ describe("model", () => {
     const added = addButton(config, root, { page: 0, slot: 12 }, { title: "Copy", action: { type: "hotkey", keys: "cmd+c" } })!;
     expect(findButton(added.config, added.id)).toEqual({ id: added.id, slot: 12, title: "Copy", action: { type: "hotkey", keys: "cmd+c" } });
     expect(cells(added.config)).toEqual(["a@0", "b@1", "f@7", added.id + "@12"]);
-    expect(addButton(config, root, { page: 0, slot: 1 })).toBeNull();
-    expect(addButton(config, root, { page: 0, slot: 15 })).toBeNull();
-    expect(addButton({ ...config, grid: { columns: 8, rows: 4 } }, root, { page: 0, slot: 31 })).not.toBeNull();
-    expect(addButton(config, folder, { page: 0, slot: 0 })).toBeNull();
+    expect(addButton(config, root, { page: 0, slot: 1 }, blank)).toBeNull();
+    expect(addButton(config, root, { page: 0, slot: 15 }, blank)).toBeNull();
+    expect(addButton({ ...config, grid: { columns: 8, rows: 4 } }, root, { page: 0, slot: 31 }, blank)).not.toBeNull();
+    expect(addButton(config, folder, { page: 0, slot: 0 }, blank)).toBeNull();
   });
 
   test("moves keys to empty cells and swaps with keys", () => {
@@ -109,18 +111,27 @@ describe("model", () => {
 
   test("duplicates and pastes next to the original, with new ids", () => {
     const config = sample();
-    const copy = duplicateButton(config, "f")!;
-    const made = findButton(copy.config, copy.id)!;
+    const copy = duplicateButtons(config, ["f"])!;
+    const made = findButton(copy.config, copy.ids[0]!)!;
     expect(made.slot).toBe(8);
     expect(made.folder?.pages[0]?.buttons[0]?.id).not.toBe("c");
     expect(allIds(copy.config).size).toBe(allIds(config).size + 2);
-    const pasted = insertCopy(config, root, findButton(config, "a")!, { page: 0, slot: 0 })!;
-    expect(findButton(pasted.config, pasted.id)?.slot).toBe(2);
+    const pasted = insertCopies(config, root, [findButton(config, "a")!], { page: 0, slot: 0 })!;
+    expect(findButton(pasted.config, pasted.ids[0]!)?.slot).toBe(2);
     let full = sample();
-    for (let slot = 2; slot < 15; slot += 1) if (slot !== 7) full = addButton(full, root, { page: 0, slot })!.config;
-    full = addButton(full, root, { page: 1, slot: 0 })!.config;
-    const overflow = duplicateButton(full, "a")!;
-    expect(locateButton(overflow.config, overflow.id)?.cell).toEqual({ page: 1, slot: 1 });
+    for (let slot = 2; slot < 15; slot += 1) if (slot !== 7) full = addButton(full, root, { page: 0, slot }, blank)!.config;
+    full = addButton(full, root, { page: 1, slot: 0 }, blank)!.config;
+    const overflow = duplicateButtons(full, ["a"])!;
+    expect(locateButton(overflow.config, overflow.ids[0]!)?.cell).toEqual({ page: 1, slot: 1 });
+  });
+
+  test("copies a selection in deck order, one after another", () => {
+    const config = sample();
+    const copy = duplicateButtons(config, ["b", "a"])!;
+    expect(cells(copy.config)).toEqual(["a@0", "b@1", copy.ids[0] + "@2", copy.ids[1] + "@3", "f@7"]);
+    expect(copy.ids.map((id) => findButton(copy.config, id)?.title)).toEqual(["A", "B"]);
+    expect(inDeckOrder(config, ["f", "b", "gone"]).map(({ button }) => button.id)).toEqual(["b", "f"]);
+    expect(duplicateButtons(config, [])).toBeNull();
   });
 
   test("walks keys with the arrow keys", () => {
@@ -198,16 +209,16 @@ describe("model", () => {
     const pruned = removeButtons(config, ["a", "b"]);
     expect(cells(pruned)).toEqual(["f@7"]);
 
-    const grouped = groupButtonsIntoFolder(config, root, ["a", "b"], "Actions")!;
+    const grouped = groupButtonsIntoFolder(config, root, ["a", "b"])!;
     const created = findButton(grouped.config, grouped.id)!;
     expect(created.slot).toBe(0);
-    expect(created.title).toBe("Actions");
+    expect(created.title).toBe("");
     expect(created.folder?.pages[0]?.buttons.map((b) => b.id + "@" + b.slot)).toEqual(["a@1", "b@2"]);
     expect(cells(grouped.config)).toEqual([grouped.id + "@0", "f@7"]);
 
     const copied = copyButtonToProfile(config, "a", "p2")!;
-    expect(findButton(copied.config, copied.id)?.title).toBe("A");
-    expect(cells(copied.config, { profileId: "p2", folders: [] })).toEqual([copied.id + "@0"]);
+    expect(findButton(copied.config, copied.ids[0]!)?.title).toBe("A");
+    expect(cells(copied.config, { profileId: "p2", folders: [] })).toEqual([copied.ids[0] + "@0"]);
 
     const movedPage = moveButtonToPage(config, root, "a", 1)!;
     expect(cells(movedPage, root, 0)).toEqual(["b@1", "f@7"]);

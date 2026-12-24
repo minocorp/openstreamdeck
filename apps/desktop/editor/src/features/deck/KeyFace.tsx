@@ -1,14 +1,19 @@
 import { CheckIcon, XIcon } from "@phosphor-icons/react";
 import { cn } from "cn";
+import { FitText } from "@/features/deck/FitText";
 import type { Button } from "@/generated/Button";
 import type { Preview } from "@/generated/Preview";
 import { imageUrl } from "@/lib/api";
 import { prefersDarkGlyph } from "@/lib/contrast";
+import { faceOf } from "@/lib/face";
 
 // The corner of every key, as KeyFace.corner in DeckUI: the one app icons have, so they fit it exactly.
 export const keyCorner = "rounded-[22.37%]";
 
 export type KeyStatus = "running" | "ok" | "failed";
+
+// The height cap leaves the symbol its room: a title that would take more shrinks instead.
+const captionClass = "max-h-[40cqh] text-[length:clamp(10px,11cqw,18px)] font-semibold";
 
 // 4-stop silky scrim matching iOS 0.3.0 DeckUI KeyFace.coverArt
 const COVER_SCRIM =
@@ -27,10 +32,11 @@ export function KeyFace({
   status?: KeyStatus;
   compact?: boolean;
 }) {
-  const image = preview?.id;
+  const { title } = faceOf(button, preview);
+  const image = preview?.image?.id;
   const isFailed = status === "failed";
-  const titled = button.title !== "" && !compact;
-  const cover = preview?.covers ?? false;
+  const titled = title !== "" && !compact;
+  const cover = preview?.image?.covers ?? false;
   const darkGlyph = !isFailed && !cover && prefersDarkGlyph(button.background_color);
   const folderChildren = button.folder && !image ? (button.folder.pages[0]?.buttons ?? []).slice(0, 4) : [];
   const showFolderGrid = Boolean(button.folder && !image && folderChildren.length > 0);
@@ -81,38 +87,30 @@ export function KeyFace({
               {status === "failed" && <XIcon weight="bold" className="size-[34cqw] text-white" aria-hidden="true" />}
             </span>
             {titled && (
-              <span className="line-clamp-2 shrink-0 overflow-hidden text-center text-[length:clamp(10px,11cqw,18px)] leading-[1.15] font-semibold break-words">
-                {button.title}
-              </span>
+              <FitText text={title} lines={2} className={cn("shrink-0", captionClass)} />
             )}
           </span>
         ) : cover ? (
           titled && (
             <span className="relative flex size-full items-end justify-center px-[6cqw] pb-[8cqw]">
-              <span className="line-clamp-2 overflow-hidden text-center text-[length:clamp(10px,11cqw,18px)] leading-[1.15] font-semibold text-white break-words [text-shadow:0_1px_3px_rgb(0_0_0/0.65)]">
-                {button.title}
-              </span>
+              <FitText text={title} lines={2} className={cn("text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.65)]", captionClass)} />
             </span>
           )
         ) : !hasVisual ? (
           <span className="relative grid size-full place-items-center p-[8cqw]">
-            {button.title && (
-              <span
-                className={cn(
-                  "overflow-hidden text-center leading-[1.15] font-bold break-words",
-                  compact ? "max-w-full truncate text-[10px]" : "line-clamp-3 text-[length:clamp(10px,18cqw,32px)]",
-                )}
-              >
-                {button.title}
-              </span>
-            )}
+            {title &&
+              (compact ? (
+                <span className="w-full truncate text-center text-[10px] leading-[1.15] font-bold">{title}</span>
+              ) : (
+                <FitText text={title} lines={3} className="text-[length:clamp(10px,18cqw,32px)] font-bold" />
+              ))}
           </span>
         ) : (
           <span className={cn("relative flex size-full flex-col items-center gap-[4cqw]", compact ? "p-[10cqw]" : "px-[6cqw] py-[8cqw]")}>
-            <span className="grid min-h-0 w-full flex-1 place-items-center">
+            <span className="relative grid min-h-0 w-full flex-1 place-items-center">
               {image && (
                 <img
-                  className={cn("pointer-events-none object-contain", titled ? "max-h-[92%] max-w-[68%]" : "max-h-[82%] max-w-[82%]")}
+                  className={cn("pointer-events-none absolute inset-0 m-auto size-full object-contain", titled ? "max-h-[92%] max-w-[68%]" : "max-h-[82%] max-w-[82%]")}
                   src={imageUrl(image)}
                   alt=""
                   draggable={false}
@@ -128,17 +126,17 @@ export function KeyFace({
                   {[0, 1, 2, 3].map((index) => {
                     const child = folderChildren[index];
                     if (!child) return <span key={index} className="rounded-[24%] bg-white/8" />;
-                    const childPreview = previews?.[child.id];
+                    const childImage = previews?.[child.id]?.image;
                     return (
                       <span
                         key={child.id}
                         className="relative overflow-hidden rounded-[24%] bg-white/12"
                         style={child.background_color ? { background: child.background_color } : undefined}
                       >
-                        {childPreview && (
+                        {childImage && (
                           <img
-                            className={childPreview.covers ? "absolute inset-0 size-full object-cover" : "absolute inset-[14%] size-[72%] object-contain"}
-                            src={imageUrl(childPreview.id)}
+                            className={childImage.covers ? "absolute inset-0 size-full object-cover" : "absolute inset-[14%] size-[72%] object-contain"}
+                            src={imageUrl(childImage.id)}
                             alt=""
                             draggable={false}
                           />
@@ -150,9 +148,7 @@ export function KeyFace({
               )}
             </span>
             {titled && (
-              <span className="line-clamp-2 shrink-0 overflow-hidden text-center text-[length:clamp(10px,11cqw,18px)] leading-[1.15] font-semibold break-words">
-                {button.title}
-              </span>
+              <FitText text={title} lines={2} className={cn("shrink-0", captionClass)} />
             )}
           </span>
         )}

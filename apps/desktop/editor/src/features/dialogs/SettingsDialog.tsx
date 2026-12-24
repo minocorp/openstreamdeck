@@ -2,63 +2,47 @@ import { DownloadSimpleIcon, UploadSimpleIcon } from "@phosphor-icons/react";
 import { cn } from "cn";
 import { DeckMark } from "@/features/chrome/DeckMark";
 import { Hint } from "@/features/inspector/Inspector";
-import type { Config } from "@/generated/Config";
 import type { Platform } from "@/generated/Platform";
+import { api, describe } from "@/lib/api";
+import { parseBackup, type Backup } from "@/lib/backup";
 import { t } from "@/lib/i18n";
 import { Button, buttonVariants } from "@/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle } from "@/ui/dialog";
-import { Tabs, TabsList, TabsTab } from "@/ui/tabs";
-
-export type ThemeChoice = "system" | "light" | "dark";
-
-function isValidConfigImport(value: unknown): value is Config {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const candidate = value as Partial<Config>;
-  if (typeof candidate.version !== "number" || typeof candidate.default_profile_id !== "string") return false;
-  if (!Array.isArray(candidate.profiles) || candidate.profiles.length === 0) return false;
-  if (!candidate.grid || typeof candidate.grid.columns !== "number" || typeof candidate.grid.rows !== "number") return false;
-  return candidate.profiles.every(
-    (profile) => profile && typeof profile === "object" && typeof profile.id === "string" && Array.isArray(profile.pages),
-  );
-}
 
 export function SettingsDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  config: Config;
   platform: Platform;
-  theme: ThemeChoice;
-  onTheme: (theme: ThemeChoice) => void;
   opensAtLogin: boolean;
   onOpensAtLogin: (enabled: boolean) => void;
   canPostEvents: boolean;
   onRequestPermission: () => void;
-  onImport: (config: Config) => void;
+  onImport: (backup: Backup) => void;
   onError: (message: string) => void;
 }) {
-  const exportJson = () => {
-    const blob = new Blob([JSON.stringify(props.config, null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "openstreamdeck-config.json";
-    link.click();
-    URL.revokeObjectURL(url);
+  const exportBackup = async () => {
+    try {
+      const blob = new Blob([JSON.stringify(await api.backup(), null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "openstreamdeck-backup.json";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (failure) {
+      props.onError(describe(failure));
+    }
   };
 
-  const importJson = async (file: File | undefined) => {
+  const importBackup = async (file: File | undefined) => {
     if (!file) return;
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      if (!isValidConfigImport(parsed)) {
-        props.onError(t.importFailed);
-        return;
-      }
-      props.onImport(parsed);
-      props.onOpenChange(false);
-    } catch {
+    const backup = parseBackup(await file.text());
+    if (!backup) {
       props.onError(t.importFailed);
+      return;
     }
+    props.onImport(backup);
+    props.onOpenChange(false);
   };
 
   return (
@@ -70,18 +54,7 @@ export function SettingsDialog(props: {
         </div>
 
         <div className="grid gap-4">
-          <div className="grid gap-1.5">
-            <span className="text-sm font-medium">{t.appearance}</span>
-            <Tabs value={props.theme} onValueChange={(value) => props.onTheme(value as ThemeChoice)}>
-              <TabsList>
-                <TabsTab value="system">{t.themeSystem}</TabsTab>
-                <TabsTab value="light">{t.themeLight}</TabsTab>
-                <TabsTab value="dark">{t.themeDark}</TabsTab>
-              </TabsList>
-            </Tabs>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 border-t pt-4">
+          <div className="flex items-center justify-between gap-4">
             <div className="grid gap-0.5">
               <span className="text-sm font-medium">{t.openAtLogin}</span>
               <Hint>{props.platform === "windows" ? t.openAtLoginHelpWin : t.openAtLoginHelp}</Hint>
@@ -124,7 +97,7 @@ export function SettingsDialog(props: {
               <Hint>{t.backupHelp}</Hint>
             </div>
             <div className="flex items-center gap-2">
-              <Button size="sm" onClick={exportJson}>
+              <Button size="sm" onClick={() => void exportBackup()}>
                 <DownloadSimpleIcon />
                 {t.exportBackup}
               </Button>
@@ -141,7 +114,7 @@ export function SettingsDialog(props: {
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = "";
-                    void importJson(file);
+                    void importBackup(file);
                   }}
                 />
                 <UploadSimpleIcon />

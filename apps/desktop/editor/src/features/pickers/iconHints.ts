@@ -202,6 +202,8 @@ const BY_ACTION: Record<string, string> = {
   shell: "terminal-window terminal code",
   macos_shortcut: "lightning magic-wand",
   folder: "folder folders",
+  mic_mute: "microphone microphone-slash",
+  steps: "list-numbers list-checks",
   play_pause: "play-pause",
   previous_track: "skip-back",
   next_track: "skip-forward",
