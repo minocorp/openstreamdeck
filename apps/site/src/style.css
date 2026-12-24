@@ -204,7 +204,7 @@ legend { padding: 0; }
 .note:empty { display: none; }
 .copy > .fine { font-size: clamp(16px, 1vw, 20px); }
 
-#download { display: grid; align-content: space-between; gap: 40px; padding-bottom: 32px; }
+#download { display: grid; align-content: space-between; gap: 40px; padding-bottom: calc(var(--dock, 0px) + 32px); }
 #download .copy { width: min(46vw, 720px); }
 .halves { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 14px; }
 .halves h3 { font: 600 17px var(--system); padding-bottom: 6px; }
