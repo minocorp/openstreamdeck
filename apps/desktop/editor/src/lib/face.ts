@@ -19,6 +19,11 @@ export function faceOf(button: Button, preview: Preview | undefined): Face {
   return follows(button) ? { title: preview?.title ?? "", icon: preview?.icon } : { title: button.title, icon: button.icon };
 }
 
+// A microphone key wears the color of the microphone's state, which only the desktop knows.
+export function colorOf(button: Button, preview: Preview | undefined): string | undefined {
+  return button.action?.type === "mic_mute" ? preview?.background_color : button.background_color;
+}
+
 export function keyName(button: Button, preview: Preview | undefined, platform: Platform): string {
   return faceOf(button, preview).title || summarize(button, platform) || t.blankKey;
 }

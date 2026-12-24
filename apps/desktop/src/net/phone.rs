@@ -43,6 +43,8 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// out or use up the file descriptors.
 const MAX_UNADMITTED: usize = 32;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Enough for every picture of a deck over a slow network.
+const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// Holds a Hello that lists some 1900 images.
 const MAX_MESSAGE: usize = 64 * 1024;
@@ -151,7 +153,7 @@ async fn connection(
                 hosts: addresses.iter().map(ToString::to_string).collect(),
                 port: port.into(),
             };
-            if socket.send(encode(Body::Welcome(welcome))).await.is_ok() {
+            if let Ok(Ok(())) = timeout(SEND_TIMEOUT, socket.send(encode(Body::Welcome(welcome)))).await {
                 session(core, socket, device.id, held, shutdown).await;
             }
         }
@@ -251,11 +253,17 @@ async fn session(core: Arc<Core>, socket: Socket, device_id: String, held: Vec<S
                 }
             }
         };
-        if sink.send(encode(body)).await.is_err() {
+        // A phone that stopped reading must not keep its session from being closed.
+        let sent = tokio::select! {
+            () = closed.cancelled() => break,
+            () = shutdown.cancelled() => break,
+            sent = timeout(SEND_TIMEOUT, sink.send(encode(body))) => sent,
+        };
+        if !matches!(sent, Ok(Ok(()))) {
             break;
         }
     }
-    let _ = sink.send(Message::Close(None)).await;
+    let _ = timeout(SHUTDOWN_GRACE, sink.send(Message::Close(None))).await;
 }
 
 /// The profile with the images the phone does not have yet, which `sent` keeps track of.

@@ -5,7 +5,7 @@ import type { Button } from "@/generated/Button";
 import type { Preview } from "@/generated/Preview";
 import { imageUrl } from "@/lib/api";
 import { prefersDarkGlyph } from "@/lib/contrast";
-import { faceOf } from "@/lib/face";
+import { colorOf, faceOf } from "@/lib/face";
 
 // The corner of every key, as KeyFace.corner in DeckUI: the one app icons have, so they fit it exactly.
 export const keyCorner = "rounded-[22.37%]";
@@ -33,11 +33,12 @@ export function KeyFace({
   compact?: boolean;
 }) {
   const { title } = faceOf(button, preview);
+  const color = colorOf(button, preview);
   const image = preview?.image?.id;
   const isFailed = status === "failed";
   const titled = title !== "" && !compact;
   const cover = preview?.image?.covers ?? false;
-  const darkGlyph = !isFailed && !cover && prefersDarkGlyph(button.background_color);
+  const darkGlyph = !isFailed && !cover && prefersDarkGlyph(color);
   const folderChildren = button.folder && !image ? (button.folder.pages[0]?.buttons ?? []).slice(0, 4) : [];
   const showFolderGrid = Boolean(button.folder && !image && folderChildren.length > 0);
   const hasVisual = Boolean(image || showFolderGrid);
@@ -57,7 +58,7 @@ export function KeyFace({
           isFailed ? "bg-key-failure text-white" : "bg-key",
           !isFailed && (darkGlyph ? "text-black" : "text-white"),
         )}
-        style={!isFailed && button.background_color ? { background: button.background_color } : undefined}
+        style={!isFailed && color ? { background: color } : undefined}
       >
         {image && cover && (
           <>
@@ -80,7 +81,7 @@ export function KeyFace({
               {status === "ok" && (
                 <CheckIcon
                   weight="bold"
-                  className={cn("size-[34cqw]", !button.background_color && !cover && "text-ok")}
+                  className={cn("size-[34cqw]", !color && !cover && "text-ok")}
                   aria-hidden="true"
                 />
               )}
@@ -126,12 +127,14 @@ export function KeyFace({
                   {[0, 1, 2, 3].map((index) => {
                     const child = folderChildren[index];
                     if (!child) return <span key={index} className="rounded-[24%] bg-white/8" />;
-                    const childImage = previews?.[child.id]?.image;
+                    const childPreview = previews?.[child.id];
+                    const childImage = childPreview?.image;
+                    const childColor = colorOf(child, childPreview);
                     return (
                       <span
                         key={child.id}
                         className="relative overflow-hidden rounded-[24%] bg-white/12"
-                        style={child.background_color ? { background: child.background_color } : undefined}
+                        style={childColor ? { background: childColor } : undefined}
                       >
                         {childImage && (
                           <img

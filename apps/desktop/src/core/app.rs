@@ -93,6 +93,9 @@ pub struct Preview {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image: Option<PreviewImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, as = "Option<String>")]
+    pub background_color: Option<config::Color>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -416,7 +419,8 @@ impl Core {
                 .source(&face, button)
                 .and_then(|source| drawn.get(&source))
                 .map(|image| PreviewImage { id: image.id.clone(), covers: image.covers });
-            previews.insert(button.id.clone(), Preview { title: face.title, icon: face.icon, image });
+            let Face { title, icon, background_color } = face;
+            previews.insert(button.id.clone(), Preview { title, icon, image, background_color });
         });
         previews
     }

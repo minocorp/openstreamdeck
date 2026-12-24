@@ -7,8 +7,8 @@ use std::{net::TcpListener, sync::Arc, time::Duration};
 use futures_util::{SinkExt, StreamExt};
 use openstreamdeck::{
     core::{
-        app::{Core, local_addresses},
-        config::{Action, Button, Config},
+        app::{Core, local_addresses, store_image},
+        config::{Action, Button, Config, Grid, Icon},
     },
     net::{
         phone,
@@ -111,7 +111,6 @@ struct Desktop {
     core: Arc<Core>,
     recorder: Arc<common::Recorder>,
     port: u16,
-    #[cfg_attr(not(unix), allow(dead_code))]
     directory: tempfile::TempDir,
 }
 
@@ -497,6 +496,40 @@ async fn the_microphone_key_follows_the_microphone() {
     // Changed somewhere else, which only polling can notice.
     *desktop.recorder.microphone.lock().unwrap() = Some(false);
     assert_eq!(next_key(&mut socket, "Mic On").await.background_color, None);
+}
+
+#[tokio::test]
+async fn a_phone_that_stops_reading_can_still_be_removed() {
+    let desktop = Desktop::start().await;
+    let (socket, _) = pair(&desktop).await;
+    // More than the network holds for a phone that does not read.
+    let mut config = common::config();
+    config.profiles[0].pages[0].buttons = (0..24)
+        .map(|slot| {
+            let noise = image::RgbaImage::from_fn(256, 256, |_, _| image::Rgba(rand::random()));
+            let mut png = std::io::Cursor::new(Vec::new());
+            noise.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let (path, _) = store_image(desktop.directory.path(), png.get_ref()).unwrap();
+            Button {
+                id: format!("b_{slot}"),
+                slot,
+                title: String::new(),
+                icon: Some(Icon::Image { path, fill: true }),
+                background_color: None,
+                action: None,
+                folder: None,
+            }
+        })
+        .collect();
+    config.grid = Grid { columns: 8, rows: 3 };
+    desktop.show(config).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let device = desktop.core.devices().remove(0);
+    desktop.core.remove_device(&device.id).unwrap();
+    let mut sessions = desktop.core.sessions();
+    timeout(Duration::from_secs(4), sessions.wait_for(Vec::is_empty)).await.expect("its session ended").unwrap();
+    drop(socket);
 }
 
 #[tokio::test]
