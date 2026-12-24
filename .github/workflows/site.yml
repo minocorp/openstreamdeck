@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - apps/site/**
+      - apps/desktop/assets/phosphor-fill.json
       - .github/workflows/site.yml
   workflow_dispatch:
 
