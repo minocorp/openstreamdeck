@@ -4,7 +4,7 @@ use anyhow::Context;
 use openstreamdeck::{
     core::app::{Core, Paths},
     host::i18n::Lang,
-    net::server,
+    net::{editor::HostHooks, server},
     os::Os,
 };
 
@@ -14,11 +14,11 @@ async fn main() -> anyhow::Result<()> {
     let root =
         std::env::args_os().nth(1).map(PathBuf::from).context("usage: cargo run --example dev -- <data folder>")?;
     let core = Core::open(Paths { root }, Lang::system(), os())?;
-    let services = server::start(core.clone(), None).await?;
+    let services = server::start(core.clone(), HostHooks::default()).await?;
     println!("editor {}", services.editor.url(None));
-    match &services.phone {
+    match services.phone.borrow().as_ref() {
         Ok(port) => println!("pair {}", core.start_pairing(*port).url),
-        Err(error) => eprintln!("phone server unavailable: {error}"),
+        Err(error) => eprintln!("phone server unavailable, trying again: {error}"),
     }
     tokio::signal::ctrl_c().await?;
     services.stop();

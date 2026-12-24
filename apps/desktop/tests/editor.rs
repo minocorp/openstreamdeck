@@ -1,8 +1,19 @@
 mod common;
 
-use openstreamdeck::net::editor::{self, KEY_HEADER};
+use std::{io, sync::Arc};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use openstreamdeck::{
+    core::config::Config,
+    net::{
+        editor::{self, HostHooks, KEY_HEADER},
+        server,
+    },
+};
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 struct Editor {
     client: Client,
@@ -15,7 +26,8 @@ impl Editor {
     async fn start() -> Editor {
         let directory = tempfile::tempdir().unwrap();
         let (core, _) = common::core(directory.path());
-        let running = editor::start(core, 33250, None).await.unwrap();
+        let phone = watch::channel(Ok(33250)).1;
+        let running = editor::start(core, phone, HostHooks::default(), CancellationToken::new()).await.unwrap();
         assert!(running.url(Some("devices")).ends_with(&format!("/#key={}&screen=devices", running.key)));
         Editor {
             client: Client::new(),
@@ -27,6 +39,13 @@ impl Editor {
 
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.client.request(method, format!("{}{path}", self.base)).header(KEY_HEADER, &self.key)
+    }
+
+    /// Saves over the revision in `state`.
+    async fn put_config(&self, state: &Value, config: &Value) -> reqwest::Response {
+        let revision = format!("\"{}\"", state["revision"]);
+        let request = self.request(reqwest::Method::PUT, "/api/config").header(header::IF_MATCH, revision);
+        request.json(config).send().await.unwrap()
     }
 
     async fn json(&self, method: reqwest::Method, path: &str) -> Value {
@@ -67,10 +86,10 @@ async fn reads_and_writes_the_config_with_previews() {
     let state = editor.json(reqwest::Method::GET, "/api/state").await;
     assert_eq!(state["desktop_name"], "Test Mac");
     assert_eq!(state["config"]["profiles"][0]["id"], "p_default");
-    let image_id = state["previews"]["b_capture"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(state["previews"]["b_capture"]["covers"], false);
-    assert!(state["previews"]["b_play"]["id"].is_string());
-    assert!(state["previews"].get("b_exit").is_none());
+    let image_id = state["previews"]["b_capture"]["image"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(state["previews"]["b_capture"]["image"]["covers"], false);
+    assert!(state["previews"]["b_play"]["image"]["id"].is_string());
+    assert!(state["previews"]["b_exit"].get("image").is_none());
 
     let png = editor.client.get(format!("{}/api/images/{image_id}", editor.base)).send().await.unwrap();
     assert_eq!(png.status(), StatusCode::OK);
@@ -78,16 +97,21 @@ async fn reads_and_writes_the_config_with_previews() {
 
     let mut config = state["config"].clone();
     config["profiles"][0]["pages"][0]["buttons"][0]["background_color"] = json!("#FFCC00");
-    let saved = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
+    let without = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
+    assert_eq!(without.status(), StatusCode::PRECONDITION_REQUIRED);
+    let saved = editor.put_config(&state, &config).await;
     assert_eq!(saved.status(), StatusCode::OK);
     let saved: Value = saved.json().await.unwrap();
-    assert_ne!(saved["previews"]["b_capture"]["id"], json!(image_id));
+    assert_eq!(saved["revision"], 2);
+    assert!(saved.get("recovered_from").is_none());
+    assert_eq!(editor.put_config(&state, &config).await.status(), StatusCode::CONFLICT);
+    assert_ne!(saved["previews"]["b_capture"]["image"]["id"], json!(image_id));
     let on_disk: Value =
         serde_json::from_slice(&std::fs::read(editor.directory.path().join("config.json")).unwrap()).unwrap();
     assert_eq!(on_disk["profiles"][0]["pages"][0]["buttons"][0]["background_color"], "#FFCC00");
 
     config["profiles"][1]["pages"][0]["buttons"][0]["id"] = json!("b_capture");
-    let invalid = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
+    let invalid = editor.put_config(&saved, &config).await;
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(invalid.json::<Value>().await.unwrap()["error"], "id b_capture is used more than once");
 }
@@ -112,14 +136,6 @@ async fn serves_icons_apps_shortcuts_and_pairing() {
         .await
         .unwrap();
     assert_eq!(icon.status(), StatusCode::NOT_FOUND);
-
-    assert_eq!(
-        editor.request(reqwest::Method::POST, "/api/press/b_capture").send().await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    let failed = editor.request(reqwest::Method::POST, "/api/press/b_exit").send().await.unwrap();
-    assert_eq!(failed.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(failed.json::<Value>().await.unwrap()["error"].is_string());
 
     let pairing = editor.json(reqwest::Method::POST, "/api/pairing").await;
     let url = pairing["url"].as_str().unwrap();
@@ -158,12 +174,28 @@ async fn stores_uploaded_pictures_as_png_and_shows_covering_ones_as_jpeg() {
     let stored = image::open(editor.directory.path().join(&path)).unwrap();
     assert_eq!((stored.width(), stored.height()), (1024, 512));
 
-    let mut config = editor.json(reqwest::Method::GET, "/api/state").await["config"].clone();
+    let state = editor.json(reqwest::Method::GET, "/api/state").await;
+    let mut config = state["config"].clone();
     config["profiles"][0]["pages"][0]["buttons"][2]["icon"] = json!({ "type": "image", "path": path, "fill": true });
-    let saved = editor.request(reqwest::Method::PUT, "/api/config").json(&config).send().await.unwrap();
-    let image_id = saved.json::<Value>().await.unwrap()["previews"]["b_exit"]["id"].as_str().unwrap().to_owned();
+    let saved = editor.put_config(&state, &config).await;
+    let image_id =
+        saved.json::<Value>().await.unwrap()["previews"]["b_exit"]["image"]["id"].as_str().unwrap().to_owned();
     let preview = editor.client.get(format!("{}/api/images/{image_id}", editor.base)).send().await.unwrap();
     assert_eq!(preview.headers()[header::CONTENT_TYPE], "image/jpeg");
+
+    let backup = editor.request(reqwest::Method::GET, "/api/backup").send().await.unwrap();
+    assert_eq!(backup.headers()[header::CONTENT_DISPOSITION], "attachment; filename=\"OpenStreamDeck-backup.json\"");
+    let backup: Value = backup.json().await.unwrap();
+    let images = backup["images"].as_object().unwrap();
+    assert_eq!(images.len(), 1);
+    let picture = BASE64.decode(images[path.strip_prefix("images/").unwrap()].as_str().unwrap()).unwrap();
+    assert_eq!(picture, std::fs::read(editor.directory.path().join(&path)).unwrap());
+    // Everything else in it is the config, so a backup without pictures reads the same way.
+    let restored: Config = serde_json::from_value(backup.clone()).unwrap();
+    let mut saved_config = state["config"].clone();
+    saved_config["profiles"][0]["pages"][0]["buttons"][2]["icon"] =
+        config["profiles"][0]["pages"][0]["buttons"][2]["icon"].clone();
+    assert_eq!(serde_json::to_value(restored).unwrap(), saved_config);
 
     let garbage = editor.request(reqwest::Method::POST, "/api/images").body("nope").send().await.unwrap();
     assert_eq!(garbage.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -233,13 +265,9 @@ async fn supports_run_output_live_mirror_and_settings() {
 }
 
 #[tokio::test]
-async fn supports_host_hooks_update_events_and_rejects_pairing_when_phone_port_zero() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    };
+async fn supports_host_hooks_update_events_and_refuses_pairing_while_the_port_is_taken() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use tokio::sync::oneshot;
-    use tokio_util::sync::CancellationToken;
 
     let directory = tempfile::tempdir().unwrap();
     let (core, _) = common::core(directory.path());
@@ -280,15 +308,15 @@ async fn supports_host_hooks_update_events_and_rejects_pairing_when_phone_port_z
         native_window: true,
     };
 
-    // phone_port = 0 simulates bind failure (AddrInUse).
-    let running = editor::start_with_hooks(core.clone(), 0, hooks, shutdown.clone()).await.unwrap();
+    let phone = watch::channel(Err(Arc::new(io::Error::from(io::ErrorKind::AddrInUse)))).1;
+    let running = editor::start(core.clone(), phone, hooks, shutdown.clone()).await.unwrap();
     let client = Client::new();
     let base = format!("http://127.0.0.1:{}", running.port);
     let req = |method: reqwest::Method, path: &str| {
         client.request(method, format!("{base}{path}")).header(KEY_HEADER, &running.key)
     };
 
-    // Pairing returns 503 instead of broken port=0 QR.
+    // There is no port to put in a QR code yet.
     assert_eq!(
         req(reqwest::Method::POST, "/api/pairing").send().await.unwrap().status(),
         StatusCode::SERVICE_UNAVAILABLE
@@ -336,4 +364,24 @@ async fn supports_host_hooks_update_events_and_rejects_pairing_when_phone_port_z
     assert_eq!(state["native_window"], true);
 
     shutdown.cancel();
+}
+
+#[tokio::test]
+async fn serves_phones_once_a_busy_port_is_free() {
+    let directory = tempfile::tempdir().unwrap();
+    let (core, _) = common::core(directory.path());
+    let other_program = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = other_program.local_addr().unwrap().port();
+    let mut config = common::config();
+    config.port = Some(port);
+    common::save(&core, config);
+
+    let services = server::start(core, HostHooks::default()).await.unwrap();
+    let mut phone = services.phone.clone();
+    assert_eq!(phone.borrow().as_ref().map_err(|error| error.kind()), Err(io::ErrorKind::AddrInUse));
+    drop(other_program);
+    let waited = tokio::time::timeout(std::time::Duration::from_secs(10), phone.wait_for(Result::is_ok)).await;
+    assert_eq!(waited.unwrap().unwrap().as_ref().ok(), Some(&port));
+    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok());
+    services.stop();
 }

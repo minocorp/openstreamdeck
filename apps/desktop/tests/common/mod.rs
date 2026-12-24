@@ -20,6 +20,7 @@ use openstreamdeck::{
 #[derive(Default)]
 pub struct Recorder {
     pub log: Mutex<Vec<String>>,
+    pub microphone: Mutex<Option<bool>>,
 }
 
 impl Recorder {
@@ -48,6 +49,13 @@ impl Os for Recorder {
     }
     fn media(&self, key: MediaKey) -> Result<(), Failure> {
         self.record(format!("media {key:?}"))
+    }
+    fn mic_muted(&self) -> Option<bool> {
+        *self.microphone.lock().unwrap()
+    }
+    fn set_mic_muted(&self, muted: bool) -> Result<(), Failure> {
+        *self.microphone.lock().unwrap() = Some(muted);
+        self.record(format!("microphone muted {muted}"))
     }
     fn shell(&self, command: &str) -> Command {
         let mut shell = Command::new(if cfg!(windows) { "powershell" } else { "/bin/sh" });
@@ -124,4 +132,8 @@ pub fn core(directory: &Path) -> (Arc<Core>, Arc<Recorder>) {
     config().save(&directory.join("config.json")).unwrap();
     let core = Core::open(Paths { root: directory.to_owned() }, Lang::En, recorder.clone()).unwrap();
     (core, recorder)
+}
+
+pub fn save(core: &Core, config: Config) {
+    core.update_config(config, core.saved_config().1).unwrap();
 }

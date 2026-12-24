@@ -3,8 +3,11 @@ use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
 };
 
 use bytes::Bytes;
@@ -34,7 +37,6 @@ pub const KEY_COLOR: u32 = 0x1F1F1F;
 const JPEG_QUALITY: u8 = 85;
 const MAX_DECODE_SIDE: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
-const GC_UPLOAD_GRACE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -91,6 +93,8 @@ pub struct Image {
 pub struct Renderer {
     os: Arc<dyn Os>,
     cache: Mutex<HashMap<Source, Image>>,
+    /// Held while a batch renders, so that another one waiting for the same images finds them done.
+    batch: Mutex<()>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -99,7 +103,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Renderer {
     pub fn new(os: Arc<dyn Os>) -> Renderer {
-        Renderer { os, cache: Mutex::default() }
+        Renderer { os, cache: Mutex::default(), batch: Mutex::default() }
+    }
+
+    /// The images of `sources`, rendered on every core. A source that cannot be drawn has none.
+    pub fn images(&self, sources: &HashSet<Source>) -> HashMap<Source, Image> {
+        let _batch = lock(&self.batch);
+        let sources: Vec<&Source> = sources.iter().collect();
+        let next = AtomicUsize::new(0);
+        let found = Mutex::new(HashMap::new());
+        let workers = thread::available_parallelism().map_or(1, usize::from).min(sources.len());
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    while let Some(&source) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(image) = self.image(source) {
+                            lock(&found).insert(source.clone(), image);
+                        }
+                    }
+                });
+            }
+        });
+        found.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn image(&self, source: &Source) -> Option<Image> {
@@ -125,58 +150,28 @@ impl Renderer {
     pub fn retain(&self, sources: &HashSet<Source>) {
         lock(&self.cache).retain(|source, _| sources.contains(source));
     }
-
-    #[cfg(test)]
-    pub fn refresh(&self) {
-        lock(&self.cache).clear();
-    }
 }
 
 pub fn content_id(bytes: &[u8]) -> String {
     hex::encode(&Sha256::digest(bytes)[..16])
 }
 
-/// Removes unreferenced uploaded images from `images_dir` on startup (and stale ones after config saves).
+/// Removes uploaded pictures the config does not use. Only for startup: until then, undo can bring a key back.
 pub fn gc_unused_images(images_dir: &Path, config: &Config) {
-    gc_unused_images_with_grace(images_dir, config, Duration::ZERO);
-}
-
-pub fn gc_unused_images_after_save(images_dir: &Path, config: &Config) {
-    gc_unused_images_with_grace(images_dir, config, GC_UPLOAD_GRACE);
-}
-
-fn gc_unused_images_with_grace(images_dir: &Path, config: &Config, grace: Duration) {
-    let mut referenced = HashSet::new();
+    let mut used = HashSet::new();
     for_each_button(config, &mut |button| {
-        if let Some(Icon::Image { path, .. }) = &button.icon
-            && let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str())
-        {
-            referenced.insert(name.to_owned());
+        if let Some(Icon::Image { path, .. }) = &button.icon {
+            used.extend(Path::new(path).file_name().and_then(|name| name.to_str()));
         }
     });
     let Ok(entries) = fs::read_dir(images_dir) else {
         return;
     };
-    let now = SystemTime::now();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
-            continue;
+        if path.is_file() && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| !used.contains(name)) {
+            let _ = fs::remove_file(path);
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if referenced.contains(name) || name.contains(".tmp.") {
-            continue;
-        }
-        if !grace.is_zero()
-            && let Ok(meta) = entry.metadata()
-            && let Ok(modified) = meta.modified()
-            && now.duration_since(modified).unwrap_or_default() < grace
-        {
-            continue;
-        }
-        let _ = fs::remove_file(path);
     }
 }
 
@@ -432,10 +427,9 @@ mod tests {
         assert_eq!(renderer.image(&source).unwrap(), first);
         assert_eq!(first.id.len(), 32);
         assert_eq!(renderer.find(&first.id).unwrap(), first);
-        renderer.refresh();
-        assert_eq!(renderer.image(&source).unwrap().id, first.id);
         renderer.retain(&HashSet::new());
         assert!(renderer.find(&first.id).is_none());
+        assert_eq!(renderer.image(&source).unwrap().id, first.id);
 
         // Missing files should not be permanently cached as None.
         let file = directory.path().join("later.png");

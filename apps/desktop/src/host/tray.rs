@@ -46,7 +46,7 @@ enum UserEvent {
     SyncLoginCheck(bool),
     NativeDrop { paths: Vec<String>, x: i32, y: i32 },
     WindowIpc(String),
-    Sessions,
+    Status,
     Update(Option<String>),
     CheckForUpdates,
     InstallAndQuit(Option<PathBuf>),
@@ -197,28 +197,26 @@ pub fn run() -> anyhow::Result<()> {
         native_window: true,
     };
 
-    let services = runtime.block_on(server::start_with_hooks(core.clone(), hooks))?;
+    let services = runtime.block_on(server::start(core.clone(), hooks))?;
     let editor_origin = format!("http://127.0.0.1:{}", services.editor.port);
     runtime.spawn({
         let mut sessions = core.sessions();
+        let mut phone = services.phone.clone();
         let proxy = proxy.clone();
         async move {
-            while sessions.changed().await.is_ok() {
-                if proxy.send_event(UserEvent::Sessions).is_err() {
+            while tokio::select! { changed = sessions.changed() => changed, changed = phone.changed() => changed }
+                .is_ok()
+            {
+                if proxy.send_event(UserEvent::Status).is_err() {
                     break;
                 }
             }
         }
     });
     core.set_front_app(Native::front_app());
-    // Offload front-app profile rendering onto Tokio so the OS UI/WinEvent thread never blocks on disk or icon work.
     let front_app_observer = Native::observe_front_app({
         let core = core.clone();
-        let handle = runtime.handle().clone();
-        move |app| {
-            let core = core.clone();
-            handle.spawn_blocking(move || core.set_front_app(app));
-        }
+        move |app| core.set_front_app(app)
     });
     let activate_observer = Native::observe_activate({
         let proxy = proxy.clone();
@@ -328,7 +326,7 @@ pub fn run() -> anyhow::Result<()> {
                 EditorWindow::close(&mut editor_window);
                 core.set_preview_profile(None);
             }
-            Event::UserEvent(UserEvent::Sessions) => items.status.set_text(status(&core, &services)),
+            Event::UserEvent(UserEvent::Status) => items.status.set_text(status(&core, &services)),
             Event::UserEvent(UserEvent::Theme) => {
                 if let Some(tray) = &items.icon {
                     let _ = tray.set_icon(Some(icon(Native::tray_icon_color())));
@@ -433,9 +431,9 @@ fn quit(services: &Services, items: &mut Items, stopped: &mut bool, control_flow
 }
 
 fn status(core: &Core, services: &Services) -> String {
-    match &services.phone {
+    match &*services.phone.borrow() {
         Ok(_) => core.lang.phones_connected(Core::connected_count(&core.sessions().borrow())),
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(services.phone_port_bound),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => core.lang.port_in_use(services.requested_port),
         Err(error) => error.to_string(),
     }
 }

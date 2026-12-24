@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::core::fs::write_atomically;
+use crate::core::fs::{set_aside, write_atomically};
 
 pub const PAIRING_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
@@ -40,8 +40,8 @@ impl Devices {
         match Devices::load(path) {
             Ok(devices) => Ok(devices),
             Err(error) => {
-                tracing::warn!("devices.json is unreadable, keeping it as devices.invalid.json: {error:#}");
-                let _ = fs::rename(path, path.with_file_name("devices.invalid.json"));
+                tracing::warn!("devices.json is unreadable, keeping a copy: {error:#}");
+                set_aside(path)?;
                 Ok(Devices { path: path.to_owned(), list: Vec::new() })
             }
         }

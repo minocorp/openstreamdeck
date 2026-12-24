@@ -104,8 +104,15 @@ impl Lang {
         self.pick("Could not start", "실행하지 못함")
     }
 
-    pub fn timed_out(self) -> &'static str {
-        self.pick("Timed out", "시간이 초과됨")
+    pub fn no_microphone(self) -> &'static str {
+        self.pick("No microphone", "마이크가 없음")
+    }
+
+    pub fn step_failed(self, step: usize, message: &str) -> String {
+        match self {
+            Lang::En => format!("Step {step}: {message}"),
+            Lang::Ko => format!("{step}번째 동작: {message}"),
+        }
     }
 
     pub fn could_not_open(self) -> &'static str {
