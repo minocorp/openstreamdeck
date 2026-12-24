@@ -41,7 +41,7 @@ const en = {
   make: {
     title: "Now make one yourself.",
     lead: "Pick what it does, then how it looks. In the app you do this on your computer, and the phone changes as you go. One key can also run several steps in a row.",
-    editor: "The desktop editor on a Mac, with a key named Coffee selected",
+    editor: "The desktop editor on a Mac, with a key that runs three steps selected",
     kinds: [
       ["Press a shortcut", "Any keys you can hold down together"],
       ["Open something", "An app, a file, a folder or a link"],
@@ -174,7 +174,7 @@ const ko: Text = {
   make: {
     title: "이번엔 직접 만들어 보세요.",
     lead: "할 일을 고르고 모양을 정하세요. 실제 앱에서는 컴퓨터에서 고치면 폰이 바로 바뀝니다. 키 하나에 여러 동작을 순서대로 담을 수도 있습니다.",
-    editor: "Mac의 데스크톱 편집기에서 커피 키를 고른 화면",
+    editor: "Mac의 데스크톱 편집기에서 세 가지 동작을 하는 회의 키를 고른 화면",
     kinds: [
       ["단축키 누르기", "함께 누를 수 있는 키라면 무엇이든"],
       ["열기", "앱, 파일, 폴더, 링크"],
