@@ -1,12 +1,12 @@
 # Privacy Policy
 
-Effective December 23, 2026.
+Effective December 24, 2026.
 
 OpenStreamDeck is made by Mino ([minocorp.io](https://minocorp.io)). It turns an iPhone, iPad, or Android device into buttons for your own Mac or Windows PC. This policy covers the iPhone, iPad, Android, Mac, and Windows apps, and the website [openstreamdeck.com](https://openstreamdeck.com).
 
 ## What we collect
 
-Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no third-party SDKs, and the apps send nothing to us. The website is covered [below](#website).
+Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no tracking, and the apps send nothing to us. The website is covered [below](#website).
 
 ## What stays on your devices
 
@@ -17,13 +17,14 @@ Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no thi
 
 ## Network
 
-- The phone talks only to the computers you pair it with, over your local network, through an encrypted connection that is pinned to that computer's certificate. It reaches each computer by its Bonjour name or by the addresses in the pairing code.
+- The phone talks only to the computers you pair it with, over your local network, through an encrypted connection that is pinned to that computer's certificate. It reaches each computer by its Bonjour name or by the addresses the computer gave it, in the pairing code or over that connection.
 - The Mac and Windows apps check GitHub for updates. That request includes your IP address and app version, as any web request does, and GitHub's privacy policy applies to it. The apps do not send any other information about your computer with it.
 
 ## Permissions
 
 - **Camera:** used only to scan the pairing code shown on your computer. Images are not saved or sent anywhere.
-- **Local network:** used to find and connect to your computer.
+- **Local network:** used to find and connect to your computer. iPhone, iPad and Android ask you before the app can use it.
+- **Microphone (Mac and Windows):** a microphone key only turns your computer's microphone off and on, and shows which it is. The app never listens or records.
 - **Accessibility and automation (Mac):** used only to run the actions you put on your buttons, such as pressing a shortcut or controlling another app.
 
 ## Website

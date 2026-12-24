@@ -28,13 +28,13 @@ The first command installs the tools. `desktop:bundle` builds `apps/desktop/targ
 
 ## Test
 
-Run the checks for the part you changed. CI runs all of them on a pull request.
+Run the checks for the part you changed. On a pull request, CI runs those your change can affect.
 
 | Part | Checks |
 | --- | --- |
 | Desktop app and editor | `mise run desktop:test` |
-| iPhone and iPad app | `mise run ios:test`, `mise run ios:build` |
-| Android app | `mise run android:test`, `mise run android:lint`, `mise run android:build` |
+| iPhone and iPad app | `mise run ios:test`, `mise run ios:build`, `mise run ios:live` |
+| Android app | `mise run android:test`, `mise run android:lint`, `mise run android:build`, `mise run android:live` |
 | Website | `mise run site:test` |
 | Protocol | `mise run protocol:lint`, `mise run protocol:breaking` |
 | Workflows | `mise run workflows:lint` |
