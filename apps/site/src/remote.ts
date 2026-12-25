@@ -1,4 +1,4 @@
-import { drawKey, showResult } from "./deck";
+import { drawKey, ensureIconsForFaces, showResult } from "./deck";
 import { os } from "./device";
 import { connect } from "./link";
 import { CLOSED, type ToPage, type ToPhone } from "./protocol";
@@ -65,6 +65,7 @@ function join() {
         deck = message;
         draw();
         say("");
+        void ensureIconsForFaces(message.faces).then((loaded) => loaded && draw());
       } else if (message.type === "left") say(t.left);
     },
     drop: () => say(t.reconnecting),

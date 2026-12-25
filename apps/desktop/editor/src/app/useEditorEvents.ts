@@ -10,6 +10,8 @@ export function useEditorEvents(options: {
   setOpensAtLogin: (enabled: boolean) => void;
   setAvailableUpdate: (version: string | null) => void;
   onOpenPair: () => void;
+  onImportPending: () => void;
+  onNotice: (message: string) => void;
 }) {
   const {
     canPostEvents,
@@ -18,6 +20,8 @@ export function useEditorEvents(options: {
     setOpensAtLogin,
     setAvailableUpdate,
     onOpenPair,
+    onImportPending,
+    onNotice,
   } = options;
 
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
@@ -41,6 +45,10 @@ export function useEditorEvents(options: {
         setCanPostEvents(event.can_post_events);
       } else if (event.type === "update_available") {
         setAvailableUpdate(event.version);
+      } else if (event.type === "import_pending") {
+        onImportPending();
+      } else if (event.type === "notice") {
+        onNotice(event.message);
       } else if (event.type === "button_pressed") {
         const { button_id, ok } = event;
         const prev = timers.get(button_id);
@@ -63,7 +71,7 @@ export function useEditorEvents(options: {
       for (const timer of timers.values()) window.clearTimeout(timer);
       timers.clear();
     };
-  }, [refreshDevices, setActiveProfileId, setCanPostEvents, setOpensAtLogin, setAvailableUpdate]);
+  }, [refreshDevices, setActiveProfileId, setCanPostEvents, setOpensAtLogin, setAvailableUpdate, onImportPending, onNotice]);
 
   useEffect(() => {
     window.addEventListener("osd:open-pair", onOpenPair);

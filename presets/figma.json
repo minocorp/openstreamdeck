@@ -1,0 +1,130 @@
+{
+  "slug": "figma",
+  "category": "design",
+  "name": { "en": "Figma", "ko": "Figma" },
+  "summary": {
+    "en": "Tools, auto layout, components, zoom, quick actions, and export for Figma.",
+    "ko": "도구, 오토 레이아웃, 컴포넌트, 확대/축소, 빠른 동작과 내보내기."
+  },
+  "grid": { "columns": 5, "rows": 3 },
+  "apps": {
+    "macos": ["com.figma.Desktop"],
+    "windows": ["figma.exe"],
+    "match_names": ["Figma"]
+  },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Move", "ko": "이동" },
+      "icon": "cursor",
+      "action": { "type": "hotkey", "keys": "v" }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Frame", "ko": "프레임" },
+      "icon": "frame-corners",
+      "color": "#2E75CB",
+      "action": { "type": "hotkey", "keys": "f" }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "Rectangle", "ko": "사각형" },
+      "icon": "rectangle",
+      "action": { "type": "hotkey", "keys": "r" }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Text", "ko": "텍스트" },
+      "icon": "text-t",
+      "action": { "type": "hotkey", "keys": "t" }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "Comment", "ko": "댓글" },
+      "icon": "chat-centered-text",
+      "color": "#956F03",
+      "action": { "type": "hotkey", "keys": "c" }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Auto Layout", "ko": "오토 레이아웃" },
+      "icon": "layout",
+      "color": "#158283",
+      "action": { "type": "hotkey", "keys": "shift+a" }
+    },
+    {
+      "slot": 6,
+      "title": { "en": "Component", "ko": "컴포넌트" },
+      "icon": "stack",
+      "color": "#8861C4",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+alt+k" },
+        "windows": { "type": "hotkey", "keys": "ctrl+alt+k" }
+      }
+    },
+    {
+      "slot": 7,
+      "title": { "en": "Group", "ko": "그룹" },
+      "icon": "selection-all",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+g" },
+        "windows": { "type": "hotkey", "keys": "ctrl+g" }
+      }
+    },
+    {
+      "slot": 8,
+      "title": { "en": "Quick Actions", "ko": "빠른 동작" },
+      "icon": "magnifying-glass",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+k" },
+        "windows": { "type": "hotkey", "keys": "ctrl+k" }
+      }
+    },
+    {
+      "slot": 9,
+      "title": { "en": "Hide UI", "ko": "UI 숨기기" },
+      "icon": "eye-slash",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+\\" },
+        "windows": { "type": "hotkey", "keys": "ctrl+\\" }
+      }
+    },
+    {
+      "slot": 10,
+      "title": { "en": "Zoom Fit", "ko": "화면 맞춤" },
+      "icon": "arrows-out-simple",
+      "action": { "type": "hotkey", "keys": "shift+1" }
+    },
+    {
+      "slot": 11,
+      "title": { "en": "Zoom 100%", "ko": "100% 보기" },
+      "icon": "eye",
+      "action": { "type": "hotkey", "keys": "shift+0" }
+    },
+    {
+      "slot": 12,
+      "title": { "en": "Hand", "ko": "손 도구" },
+      "icon": "hand",
+      "action": { "type": "hotkey", "keys": "h" }
+    },
+    {
+      "slot": 13,
+      "title": { "en": "Undo", "ko": "실행 취소" },
+      "icon": "arrow-u-up-left",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+z" },
+        "windows": { "type": "hotkey", "keys": "ctrl+z" }
+      }
+    },
+    {
+      "slot": 14,
+      "title": { "en": "Export", "ko": "내보내기" },
+      "icon": "export",
+      "color": "#178739",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+e" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+e" }
+      }
+    }
+  ]
+}

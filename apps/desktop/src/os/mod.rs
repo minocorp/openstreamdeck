@@ -18,7 +18,7 @@ pub use macos::Native;
 #[cfg(target_os = "windows")]
 pub use windows::Native;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum Platform {

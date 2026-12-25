@@ -25,8 +25,11 @@ import { ActionPicker, type Choice, type NewKey, type Pending } from "@/features
 import { BulkInspector } from "@/features/inspector/BulkInspector";
 import { KeyInspector, type Run } from "@/features/inspector/KeyInspector";
 import { ProfileInspector } from "@/features/inspector/ProfileInspector";
+import type { BuiltinPreset } from "@/generated/BuiltinPreset";
 import type { Button as Key } from "@/generated/Button";
-import { api, ApiError, describe, launch } from "@/lib/api";
+import type { ImportPreview } from "@/generated/ImportPreview";
+import { api, ApiError, describe, launch, saveTextFile } from "@/lib/api";
+import { useInstalledApps } from "@/lib/apps";
 import { useDocument, type Step } from "@/lib/document";
 import { t } from "@/lib/i18n";
 import {
@@ -39,20 +42,23 @@ import {
   findButton,
   groupButtonsIntoFolder,
   locateButton,
+  mergeProfile,
   moveButton,
   moveButtonToPage,
   moveProfile,
   pagesAt,
+  profileGrid,
   profileOf,
   removeButton,
   removeButtons,
   removePage,
-  resizeGrid,
+  resizeProfileGrid,
   updateButtons,
   type Cell,
   type Place,
   type Target,
 } from "@/lib/model";
+import { presetProfile, presetTitle, useRankedPresets } from "@/lib/presets";
 import { Alert, AlertAction, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
 
@@ -61,6 +67,9 @@ const DevicesDialog = lazy(() =>
 );
 const SettingsDialog = lazy(() =>
   import("@/features/dialogs/SettingsDialog").then((mod) => ({ default: mod.SettingsDialog })),
+);
+const ImportDialog = lazy(() =>
+  import("@/features/dialogs/ImportDialog").then((mod) => ({ default: mod.ImportDialog })),
 );
 
 export function App() {
@@ -104,9 +113,12 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mirrorLive, setMirrorLive] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [importQueue, setImportQueue] = useState<ImportPreview[]>([]);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag>(null);
   const [draggedKey, setDraggedKey] = useState<Key | null>(null);
   const selectionAnchor = useRef<string | null>(null);
+  const installedApps = useInstalledApps();
+  const rankedPresets = useRankedPresets(installedApps, platform);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -120,6 +132,21 @@ export function App() {
     setDevicesOpen(true);
   }, []);
 
+  const notify = useCallback((message: string) => setToast(message), []);
+
+  const drainPendingImports = useCallback(() => {
+    void api
+      .pendingImports()
+      .then((list) => {
+        if (list.length > 0) setImportQueue((prev) => [...prev, ...list]);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    drainPendingImports();
+  }, [drainPendingImports]);
+
   const { devices, refreshDevices, pressedStatus } = useEditorEvents({
     canPostEvents,
     setActiveProfileId,
@@ -127,6 +154,8 @@ export function App() {
     setOpensAtLogin,
     setAvailableUpdate,
     onOpenPair: openPairDialog,
+    onImportPending: drainPendingImports,
+    onNotice: notify,
   });
 
   let place: Place | null = placeState ?? (config ? { profileId: config.default_profile_id, folders: [] } : null);
@@ -155,8 +184,6 @@ export function App() {
     [config, selectedIds],
   );
   const singleSelected = validSelected.length === 1 ? (validSelected[0] ?? null) : null;
-
-  const notify = useCallback((message: string) => setToast(message), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -289,7 +316,8 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [run]);
 
-  const modalOpen = devicesOpen || settingsOpen;
+  const activeImport = importQueue[0] ?? null;
+  const modalOpen = devicesOpen || settingsOpen || activeImport !== null;
 
   const { canPaste, copyToClipboard, pasteFromClip } = useClipboard({
     config,
@@ -352,6 +380,82 @@ export function App() {
       select(null);
     },
     [select],
+  );
+
+  const handleImportFile = useCallback(
+    async (file: File) => {
+      try {
+        const preview = await api.parseImportBytes(file);
+        setImportQueue((prev) => [...prev, preview]);
+      } catch (failure) {
+        setError(describe(failure));
+      }
+    },
+    [setError],
+  );
+
+  const handleImportText = useCallback(
+    async (text: string) => {
+      try {
+        const preview = await api.parseImportText(text);
+        setImportQueue((prev) => [...prev, preview]);
+      } catch (failure) {
+        setError(describe(failure));
+      }
+    },
+    [setError],
+  );
+
+  const handleExportProfile = useCallback(
+    async (profileId: string) => {
+      try {
+        const exported = await api.exportProfile(profileId, true);
+        const slug =
+          (exported.profile.name || "profile")
+            .toLowerCase()
+            .replace(/[^a-z0-9가-힣_-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "profile";
+        const saved = await saveTextFile(`${slug}.osdprofile`, "osdprofile", JSON.stringify(exported, null, 2) + "\n");
+        if (saved) notify(t.profileExported);
+      } catch (failure) {
+        setError(describe(failure));
+      }
+    },
+    [notify, setError],
+  );
+
+  const handleCopyShareLink = useCallback(
+    async (profileId: string) => {
+      try {
+        const result = await api.shareProfileLink(profileId);
+        await navigator.clipboard?.writeText(result.url);
+        const stripped = result.stripped_shell + result.stripped_local_open;
+        if (stripped > 0) {
+          notify(t.shareLinkPrivacyNote(stripped));
+        } else if (result.stripped_images > 0) {
+          notify(t.shareLinkImageNote);
+        } else {
+          notify(t.shareLinkCopied);
+        }
+      } catch (failure) {
+        setError(describe(failure));
+      }
+    },
+    [notify, setError],
+  );
+
+  const handleAddPreset = useCallback(
+    (preset: BuiltinPreset, replaceProfileId?: string) => {
+      let created = "";
+      change((base) => {
+        const result = mergeProfile(base, presetProfile(preset), replaceProfileId ? { replaceProfileId } : undefined);
+        created = result.id;
+        return result.config;
+      });
+      if (created) showProfile(created);
+      notify(t.presetAdded(presetTitle(preset)));
+    },
+    [change, showProfile, notify],
   );
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -474,6 +578,12 @@ export function App() {
   }
 
   const profile = profileOf(config, place.profileId);
+  const currentGrid = profileGrid(config, place.profileId);
+  const isBlankStarterState =
+    place.folders.length === 0 &&
+    config.profiles.length === 1 &&
+    profile !== undefined &&
+    profile.pages.every((page) => page.buttons.length === 0);
   const go = (folders: string[]) => {
     setPlaceState({ ...place, folders });
     setActivePage(0);
@@ -496,7 +606,21 @@ export function App() {
   if (run) statuses[run.id] = run.status;
 
   return (
-    <div className="flex h-screen gap-2 overflow-hidden bg-shell p-2">
+    <div
+      className="flex h-screen gap-2 overflow-hidden bg-shell p-2"
+      onDragOver={(event) => {
+        if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        const file = event.dataTransfer?.files?.[0];
+        if (!file) return;
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith(".osdprofile") || lower.endsWith(".streamdeckprofile") || lower.endsWith(".json")) {
+          event.preventDefault();
+          void handleImportFile(file);
+        }
+      }}
+    >
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
@@ -536,6 +660,11 @@ export function App() {
                 });
                 if (created) showProfile(created);
               }}
+              onAddPreset={(preset) => handleAddPreset(preset)}
+              onImportFile={(file) => void handleImportFile(file)}
+              onImportText={(text) => void handleImportText(text)}
+              onExportProfile={(id) => void handleExportProfile(id)}
+              onCopyShareLink={(id) => void handleCopyShareLink(id)}
               onOpenDevices={(pair) => {
                 setPairNow(pair);
                 setDevicesOpen(true);
@@ -555,7 +684,7 @@ export function App() {
             <TopBar
               trail={trail}
               profile={profile}
-              grid={config.grid}
+              grid={currentGrid}
               platform={platform}
               nativeWindow={nativeWindow}
               sidebarOpen={sidebarOpen}
@@ -576,7 +705,7 @@ export function App() {
               onGrid={(grid) => {
                 let moved = 0;
                 change((base) => {
-                  const resized = resizeGrid(base, grid);
+                  const resized = resizeProfileGrid(base, place.profileId, grid);
                   moved = resized.moved;
                   return resized.config;
                 });
@@ -590,7 +719,7 @@ export function App() {
                 inFolder={place.folders.length > 0}
                 pages={pages}
                 activePage={safePage}
-                grid={config.grid}
+                grid={currentGrid}
                 previews={previews}
                 statuses={statuses}
                 platform={platform}
@@ -622,6 +751,8 @@ export function App() {
                   setActivePage((prev) => Math.max(0, Math.min(prev, pages.length - 2)));
                   setSelectedEmpty(null);
                 }}
+                starterPresets={isBlankStarterState ? rankedPresets : undefined}
+                onApplyStarter={isBlankStarterState ? (preset) => handleAddPreset(preset, place.profileId) : undefined}
               />
               {toast && (
                 <div
@@ -696,6 +827,8 @@ export function App() {
                     canDelete={config.profiles.length > 1}
                     change={change}
                     onSelectProfile={showProfile}
+                    onExportProfile={(id) => void handleExportProfile(id)}
+                    onCopyShareLink={(id) => void handleCopyShareLink(id)}
                     onDeleted={() => setPlaceState(null)}
                   />
                 )
@@ -752,11 +885,36 @@ export function App() {
             }}
             canPostEvents={canPostEvents}
             onRequestPermission={() => void api.requestPermission().catch((failure: unknown) => setError(describe(failure)))}
-            onImport={(imported) => {
+            onImportFile={(file) => void handleImportFile(file)}
+            onError={setError}
+          />
+        </Suspense>
+      )}
+
+      {activeImport && (
+        <Suspense fallback={null}>
+          <ImportDialog
+            preview={activeImport}
+            platform={platform}
+            onCancel={(id) => setImportQueue((prev) => prev.filter((item) => item.import_id !== id))}
+            onImportProfile={(incoming) => {
+              let created = "";
+              change((base) => {
+                const merged = mergeProfile(base, incoming);
+                created = merged.id;
+                return merged.config;
+              });
+              setImportQueue((prev) => prev.slice(1));
+              if (created) showProfile(created);
+              notify(t.profileImported(incoming.name || t.newProfile));
+            }}
+            onImportBackup={(imported) => {
               change(() => imported);
+              setImportQueue((prev) => prev.slice(1));
               setPlaceState(null);
               setActivePage(0);
               select(null);
+              notify(t.done);
             }}
             onError={setError}
           />

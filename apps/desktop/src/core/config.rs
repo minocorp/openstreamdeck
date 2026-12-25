@@ -58,6 +58,9 @@ pub struct Profile {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub grid: Option<Grid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub auto_switch: Option<AutoSwitch>,
     pub pages: Vec<Page>,
 }
@@ -228,6 +231,7 @@ impl Config {
             profiles: vec![Profile {
                 id: "default".into(),
                 name: default_profile_name.into(),
+                grid: None,
                 auto_switch: None,
                 pages: vec![Page::default()],
             }],
@@ -258,6 +262,10 @@ impl Config {
 
     pub fn port(&self) -> u16 {
         self.port.unwrap_or(DEFAULT_PORT)
+    }
+
+    pub fn profile_grid(&self, profile: &Profile) -> Grid {
+        profile.grid.unwrap_or(self.grid)
     }
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
@@ -340,7 +348,11 @@ impl Config {
         let mut button_ids = HashSet::new();
         for profile in &self.profiles {
             claim(&mut profile_ids, &profile.id)?;
-            validate_pages(&profile.pages, &profile.name, 0, self.grid.cells(), &mut button_ids)?;
+            let grid = self.profile_grid(profile);
+            if !Grid::SIDES.contains(&grid.columns) || !Grid::SIDES.contains(&grid.rows) {
+                return Err(Invalid::Grid(grid.columns, grid.rows));
+            }
+            validate_pages(&profile.pages, &profile.name, 0, grid.cells(), &mut button_ids)?;
         }
         if !profile_ids.contains(self.default_profile_id.as_str()) {
             return Err(Invalid::MissingDefault(self.default_profile_id.clone()));

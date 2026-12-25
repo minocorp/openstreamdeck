@@ -11,7 +11,7 @@ use objc2::{
     rc::{Retained, autoreleasepool},
     runtime::ProtocolObject,
 };
-use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWorkspace};
 use objc2_application_services::AXIsProcessTrusted;
 use objc2_core_graphics::{CGPreflightPostEventAccess, CGRequestPostEventAccess};
 use objc2_foundation::{
@@ -150,6 +150,18 @@ pub fn pick(kind: Pick) -> Option<String> {
     panel.setCanChooseDirectories(true);
     panel.setCanChooseFiles(kind == Pick::Target);
     panel.setAllowsMultipleSelection(false);
+    NSApplication::sharedApplication(mtm).activate();
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    panel.URL().and_then(|url| url.path()).map(|path| path.to_string())
+}
+
+pub fn save_file(filename: &str, _extension: &str) -> Option<String> {
+    let mtm = MainThreadMarker::new()?;
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setCanCreateDirectories(true);
+    panel.setNameFieldStringValue(&NSString::from_str(filename));
     NSApplication::sharedApplication(mtm).activate();
     if panel.runModal() != NSModalResponseOK {
         return None;

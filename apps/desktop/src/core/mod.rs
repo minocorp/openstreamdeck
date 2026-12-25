@@ -5,3 +5,5 @@ pub mod devices;
 pub mod fs;
 pub mod identity;
 pub mod keys;
+pub mod portable;
+pub mod streamdeck;

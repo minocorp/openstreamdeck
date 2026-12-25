@@ -1,0 +1,133 @@
+{
+  "slug": "essentials",
+  "category": "general",
+  "name": { "en": "Essentials", "ko": "기본" },
+  "summary": {
+    "en": "Media playback, volume, screenshot, lock screen, and everyday shortcuts.",
+    "ko": "미디어 재생, 볼륨, 화면 캡처, 화면 잠금과 자주 쓰는 단축키."
+  },
+  "grid": { "columns": 5, "rows": 3 },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Screenshot", "ko": "화면 캡처" },
+      "icon": "camera",
+      "color": "#2E75CB",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+4" },
+        "windows": { "type": "hotkey", "keys": "win+shift+s" }
+      }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Lock", "ko": "화면 잠금" },
+      "icon": "lock",
+      "color": "#956F03",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+ctrl+q" },
+        "windows": { "type": "hotkey", "keys": "win+l" }
+      }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "Undo", "ko": "실행 취소" },
+      "icon": "arrow-u-up-left",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+z" },
+        "windows": { "type": "hotkey", "keys": "ctrl+z" }
+      }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Copy", "ko": "복사" },
+      "icon": "copy",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+c" },
+        "windows": { "type": "hotkey", "keys": "ctrl+c" }
+      }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "Find", "ko": "찾기" },
+      "icon": "magnifying-glass",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+f" },
+        "windows": { "type": "hotkey", "keys": "ctrl+f" }
+      }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Previous", "ko": "이전 곡" },
+      "icon": "skip-back",
+      "action": { "type": "media", "key": "previous_track" }
+    },
+    {
+      "slot": 6,
+      "title": { "en": "Play/Pause", "ko": "재생/정지" },
+      "icon": "play-pause",
+      "color": "#178739",
+      "action": { "type": "media", "key": "play_pause" }
+    },
+    {
+      "slot": 7,
+      "title": { "en": "Next", "ko": "다음 곡" },
+      "icon": "skip-forward",
+      "action": { "type": "media", "key": "next_track" }
+    },
+    {
+      "slot": 8,
+      "title": { "en": "Vol −", "ko": "볼륨 −" },
+      "icon": "speaker-low",
+      "action": { "type": "media", "key": "volume_down" }
+    },
+    {
+      "slot": 9,
+      "title": { "en": "Vol +", "ko": "볼륨 +" },
+      "icon": "speaker-high",
+      "action": { "type": "media", "key": "volume_up" }
+    },
+    {
+      "slot": 10,
+      "title": { "en": "Mute", "ko": "음소거" },
+      "icon": "speaker-slash",
+      "color": "#C35047",
+      "action": { "type": "media", "key": "mute" }
+    },
+    {
+      "slot": 11,
+      "title": { "en": "Zoom In", "ko": "확대" },
+      "icon": "magnifying-glass-plus",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+=" },
+        "windows": { "type": "hotkey", "keys": "ctrl+=" }
+      }
+    },
+    {
+      "slot": 12,
+      "title": { "en": "Zoom Out", "ko": "축소" },
+      "icon": "magnifying-glass-minus",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+-" },
+        "windows": { "type": "hotkey", "keys": "ctrl+-" }
+      }
+    },
+    {
+      "slot": 13,
+      "title": { "en": "Save", "ko": "저장" },
+      "icon": "floppy-disk",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+s" },
+        "windows": { "type": "hotkey", "keys": "ctrl+s" }
+      }
+    },
+    {
+      "slot": 14,
+      "title": { "en": "Close", "ko": "창 닫기" },
+      "icon": "x-square",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+w" },
+        "windows": { "type": "hotkey", "keys": "ctrl+w" }
+      }
+    }
+  ]
+}

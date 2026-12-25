@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - apps/site/**
+      - presets/**
       - .github/workflows/site.yml
   workflow_dispatch:
 

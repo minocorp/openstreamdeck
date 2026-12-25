@@ -1,0 +1,75 @@
+{
+  "slug": "video-calls",
+  "category": "communication",
+  "name": { "en": "Zoom Calls", "ko": "Zoom 화상회의" },
+  "summary": {
+    "en": "Six big call controls for Zoom — mute, camera, screen share, raise hand, chat, and leave.",
+    "ko": "Zoom 회의용 큰 버튼 6개 — 마이크, 카메라, 화면 공유, 손 들기, 채팅, 나가기."
+  },
+  "grid": { "columns": 3, "rows": 2 },
+  "apps": {
+    "macos": ["us.zoom.xos"],
+    "windows": ["zoom.exe"],
+    "match_names": ["Zoom"]
+  },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Mic", "ko": "마이크" },
+      "icon": "microphone",
+      "color": "#2E75CB",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+a" },
+        "windows": { "type": "hotkey", "keys": "alt+a" }
+      }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Camera", "ko": "카메라" },
+      "icon": "video-camera",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+v" },
+        "windows": { "type": "hotkey", "keys": "alt+v" }
+      }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "Share", "ko": "화면 공유" },
+      "icon": "monitor-arrow-up",
+      "color": "#178739",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+s" },
+        "windows": { "type": "hotkey", "keys": "alt+s" }
+      }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Hand", "ko": "손 들기" },
+      "icon": "hand-palm",
+      "color": "#956F03",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "alt+y" },
+        "windows": { "type": "hotkey", "keys": "alt+y" }
+      }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "Chat", "ko": "채팅" },
+      "icon": "chat-circle-text",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+h" },
+        "windows": { "type": "hotkey", "keys": "alt+h" }
+      }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Leave", "ko": "나가기" },
+      "icon": "phone-disconnect",
+      "color": "#C35047",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+w" },
+        "windows": { "type": "hotkey", "keys": "alt+q" }
+      }
+    }
+  ]
+}

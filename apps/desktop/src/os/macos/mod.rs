@@ -77,6 +77,10 @@ impl Native {
     pub fn pick(kind: Pick, _owner: Option<isize>) -> Option<String> {
         system::pick(kind)
     }
+
+    pub fn save_file(filename: &str, extension: &str, _owner: Option<isize>) -> Option<String> {
+        system::save_file(filename, extension)
+    }
 }
 
 impl Os for Native {

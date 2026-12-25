@@ -3,7 +3,7 @@ import type { Config } from "@/generated/Config";
 import type { Page } from "@/generated/Page";
 import type { Platform } from "@/generated/Platform";
 import type { Step } from "@/lib/document";
-import { findButton, locateButton, neighbor, type Direction, type Place } from "@/lib/model";
+import { findButton, locateButton, neighbor, profileGrid, type Direction, type Place } from "@/lib/model";
 
 const ARROWS: Record<string, Direction> = {
   ArrowLeft: "left",
@@ -142,7 +142,10 @@ export function useEditorShortcuts(options: {
 
       const direction = ARROWS[event.key];
       if (direction && onDeck(event.target)) {
-        const next = singleSelected && config ? neighbor(pages, config.grid, singleSelected, direction) : pages[safePage]?.buttons[0]?.id;
+        const next =
+          singleSelected && config && place
+            ? neighbor(pages, profileGrid(config, place.profileId), singleSelected, direction)
+            : pages[safePage]?.buttons[0]?.id;
         event.preventDefault();
         if (next) {
           const located = config ? locateButton(config, next) : undefined;

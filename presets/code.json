@@ -1,0 +1,158 @@
+{
+  "slug": "code",
+  "category": "development",
+  "name": { "en": "Cursor & VS Code", "ko": "Cursor · VS Code" },
+  "summary": {
+    "en": "Command palette, quick open, terminal, AI chat, inline edit, search, and refactor shortcuts.",
+    "ko": "명령 팔레트, 빠른 열기, 터미널, AI 채팅, 인라인 편집, 검색과 리팩터링 단축키."
+  },
+  "grid": { "columns": 5, "rows": 3 },
+  "apps": {
+    "macos": ["com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode"],
+    "windows": ["cursor.exe", "code.exe"],
+    "match_names": ["Cursor", "Visual Studio Code"]
+  },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Commands", "ko": "명령 팔레트" },
+      "icon": "command",
+      "color": "#2E75CB",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+p" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+p" }
+      }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Quick Open", "ko": "파일 열기" },
+      "icon": "folder-open",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+p" },
+        "windows": { "type": "hotkey", "keys": "ctrl+p" }
+      }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "AI Chat", "ko": "AI 채팅" },
+      "icon": "sparkle",
+      "color": "#8861C4",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+l" },
+        "windows": { "type": "hotkey", "keys": "ctrl+l" }
+      }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Inline Edit", "ko": "인라인 편집" },
+      "icon": "magic-wand",
+      "color": "#B95087",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+k" },
+        "windows": { "type": "hotkey", "keys": "ctrl+k" }
+      }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "Terminal", "ko": "터미널" },
+      "icon": "terminal-window",
+      "color": "#158283",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "ctrl+`" },
+        "windows": { "type": "hotkey", "keys": "ctrl+`" }
+      }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Search", "ko": "전체 검색" },
+      "icon": "magnifying-glass",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+f" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+f" }
+      }
+    },
+    {
+      "slot": 6,
+      "title": { "en": "Sidebar", "ko": "사이드바" },
+      "icon": "sidebar-simple",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+b" },
+        "windows": { "type": "hotkey", "keys": "ctrl+b" }
+      }
+    },
+    {
+      "slot": 7,
+      "title": { "en": "Comment", "ko": "주석 토글" },
+      "icon": "text-align-left",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+/" },
+        "windows": { "type": "hotkey", "keys": "ctrl+/" }
+      }
+    },
+    {
+      "slot": 8,
+      "title": { "en": "Git", "ko": "소스 제어" },
+      "icon": "git-branch",
+      "color": "#178739",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "ctrl+shift+g" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+g" }
+      }
+    },
+    {
+      "slot": 9,
+      "title": { "en": "Debug", "ko": "디버그" },
+      "icon": "bug",
+      "color": "#B95B09",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "f5" },
+        "windows": { "type": "hotkey", "keys": "f5" }
+      }
+    },
+    {
+      "slot": 10,
+      "title": { "en": "Definition", "ko": "정의 이동" },
+      "icon": "code",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "f12" },
+        "windows": { "type": "hotkey", "keys": "f12" }
+      }
+    },
+    {
+      "slot": 11,
+      "title": { "en": "Rename", "ko": "이름 바꾸기" },
+      "icon": "pencil-simple",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "f2" },
+        "windows": { "type": "hotkey", "keys": "f2" }
+      }
+    },
+    {
+      "slot": 12,
+      "title": { "en": "Split", "ko": "화면 분할" },
+      "icon": "layout",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+\\" },
+        "windows": { "type": "hotkey", "keys": "ctrl+\\" }
+      }
+    },
+    {
+      "slot": 13,
+      "title": { "en": "Save", "ko": "저장" },
+      "icon": "floppy-disk",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+s" },
+        "windows": { "type": "hotkey", "keys": "ctrl+s" }
+      }
+    },
+    {
+      "slot": 14,
+      "title": { "en": "Close Tab", "ko": "탭 닫기" },
+      "icon": "x",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+w" },
+        "windows": { "type": "hotkey", "keys": "ctrl+w" }
+      }
+    }
+  ]
+}

@@ -25,13 +25,17 @@ use crate::{
     core::{
         app::{self, ConfigError, Core, DeviceInfo, Preview},
         config::Config,
+        fs::write_atomically,
+        portable::{self, BuiltinPreset, ImportPreview, ShareLinkResult},
     },
+    host::i18n::Lang,
     media::{icons, images},
     os::{Pick, Platform},
 };
 
 pub const KEY_HEADER: &str = "x-editor-key";
 const UPLOAD_LIMIT: usize = 32 * 1024 * 1024;
+const SAVE_LIMIT: usize = 16 * 1024 * 1024;
 const SECURITY_HEADERS: [(&str, &str); 4] = [
     (
         "content-security-policy",
@@ -43,6 +47,7 @@ const SECURITY_HEADERS: [(&str, &str); 4] = [
 ];
 
 pub type Picker = Arc<dyn Fn(Pick) -> oneshot::Receiver<Option<String>> + Send + Sync>;
+pub type SavePicker = Arc<dyn Fn(String, String) -> oneshot::Receiver<Option<String>> + Send + Sync>;
 pub type OpensAtLogin = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type SetOpensAtLogin = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 pub type RequestPermission = Arc<dyn Fn() + Send + Sync>;
@@ -51,6 +56,7 @@ pub type CheckForUpdates = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct HostHooks {
     pub picker: Option<Picker>,
+    pub save_picker: Option<SavePicker>,
     pub opens_at_login: Option<OpensAtLogin>,
     pub set_opens_at_login: Option<SetOpensAtLogin>,
     pub request_permission: Option<RequestPermission>,
@@ -163,6 +169,32 @@ pub struct Problem {
     pub error: String,
 }
 
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct SaveFileRequest {
+    pub filename: String,
+    pub extension: String,
+    pub content: String,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct SaveFileOutcome {
+    pub saved: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct ImportTextRequest {
+    pub text: String,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct CommitImportOutcome {
+    pub images: BTreeMap<String, String>,
+}
+
 pub async fn start(core: Arc<Core>, phone_port: u16, picker: Option<Picker>) -> std::io::Result<Running> {
     start_with_hooks(core, phone_port, HostHooks { picker, ..Default::default() }, CancellationToken::new()).await
 }
@@ -213,8 +245,18 @@ fn router(editor: Editor) -> Router {
         .route("/permission", post(request_permission))
         .route("/update", post(trigger_update))
         .route("/shortcuts", get(shortcuts))
+        .route("/presets", get(presets))
+        .route("/profiles/{id}/export", get(export_profile))
+        .route("/profiles/{id}/share-link", post(share_profile_link))
+        .route("/save-file", post(save_file).layer(DefaultBodyLimit::max(SAVE_LIMIT)))
+        .route("/imports/parse", post(parse_import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
+        .route("/imports/from-text", post(parse_import_text))
+        .route("/imports/pending", get(pending_imports))
+        .route("/imports/{id}/commit", post(commit_import))
+        .route("/imports/{id}", delete(discard_import))
         .route_layer(middleware::from_fn_with_state(editor.clone(), require_key))
-        .route("/images/{id}", get(image));
+        .route("/images/{id}", get(image))
+        .route("/imports/{id}/image", get(staged_import_image));
     Router::new()
         .nest("/api", api)
         .fallback(asset)
@@ -473,6 +515,121 @@ async fn shortcuts(State(editor): State<Editor>) -> Response {
         Ok(list) => Json(list).into_response(),
         Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
     }
+}
+
+async fn presets(State(editor): State<Editor>) -> Json<Vec<BuiltinPreset>> {
+    Json(portable::load_presets(editor.core.os.platform()))
+}
+
+#[derive(Deserialize)]
+struct ExportQuery {
+    include_images: Option<bool>,
+}
+
+async fn export_profile(
+    State(editor): State<Editor>,
+    Path(id): Path<String>,
+    Query(query): Query<ExportQuery>,
+) -> Response {
+    let include_images = query.include_images.unwrap_or(true);
+    let config = editor.core.config();
+    let platform = editor.core.os.platform();
+    let root = editor.core.paths.root.clone();
+    match blocking(move || portable::export_profile(&config, &id, platform, &root, include_images)).await {
+        Ok(Ok(exported)) => Json(exported).into_response(),
+        Ok(Err(error)) => problem(StatusCode::NOT_FOUND, error.to_string()),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn share_profile_link(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
+    let config = editor.core.config();
+    let platform = editor.core.os.platform();
+    match blocking(move || portable::create_share_link(&config, &id, platform)).await {
+        Ok(Ok(result)) => Json::<ShareLinkResult>(result).into_response(),
+        Ok(Err(error)) => problem(StatusCode::NOT_FOUND, error.to_string()),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn save_file(State(editor): State<Editor>, Json(request): Json<SaveFileRequest>) -> Response {
+    let Some(save_picker) = editor.hooks.save_picker.clone() else {
+        return StatusCode::NOT_IMPLEMENTED.into_response();
+    };
+    let clean_name: String = request
+        .filename
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .collect();
+    let filename = if clean_name.trim().is_empty() { "openstreamdeck.json".into() } else { clean_name };
+    let ext: String = request.extension.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect();
+    let extension = if ext.is_empty() { "json".into() } else { ext };
+    let Ok(Some(path)) = save_picker(filename, extension).await else {
+        return Json(SaveFileOutcome { saved: false }).into_response();
+    };
+    let bytes = request.content.into_bytes();
+    match blocking(move || write_atomically(std::path::Path::new(&path), &bytes)).await {
+        Ok(Ok(())) => Json(SaveFileOutcome { saved: true }).into_response(),
+        Ok(Err(error)) => problem(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn parse_import(State(editor): State<Editor>, body: Bytes) -> Response {
+    let platform = editor.core.os.platform();
+    let core = editor.core.clone();
+    match blocking(move || portable::parse_import_bytes(&body, platform)).await {
+        Ok(Ok(parsed)) => Json::<ImportPreview>(core.stage_import(parsed)).into_response(),
+        Ok(Err(error)) => problem(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn parse_import_text(State(editor): State<Editor>, Json(request): Json<ImportTextRequest>) -> Response {
+    let platform = editor.core.os.platform();
+    let use_ko = matches!(editor.core.lang, Lang::Ko);
+    let core = editor.core.clone();
+    match blocking(move || portable::parse_import_text(&request.text, platform, use_ko)).await {
+        Ok(Ok(parsed)) => Json::<ImportPreview>(core.stage_import(parsed)).into_response(),
+        Ok(Err(error)) => problem(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn pending_imports(State(editor): State<Editor>) -> Json<Vec<ImportPreview>> {
+    Json(editor.core.drain_pending_imports())
+}
+
+#[derive(Deserialize)]
+struct StagedImageQuery {
+    key: String,
+}
+
+async fn staged_import_image(
+    State(editor): State<Editor>,
+    Path(id): Path<String>,
+    Query(query): Query<StagedImageQuery>,
+) -> Response {
+    match editor.core.staged_import_image(&id, &query.key) {
+        Some(bytes) => {
+            ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], bytes).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn commit_import(State(editor): State<Editor>, Path(id): Path<String>) -> Response {
+    let core = editor.core.clone();
+    match blocking(move || core.commit_import_images(&id)).await {
+        Ok(Ok(images)) => Json(CommitImportOutcome { images }).into_response(),
+        Ok(Err(error)) => problem(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => problem(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+async fn discard_import(State(editor): State<Editor>, Path(id): Path<String>) -> StatusCode {
+    editor.core.discard_import(&id);
+    StatusCode::NO_CONTENT
 }
 
 fn problem(status: StatusCode, error: String) -> Response {

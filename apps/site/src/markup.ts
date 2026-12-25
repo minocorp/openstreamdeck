@@ -1,8 +1,9 @@
 import { COLOR, INK } from "./colors.ts";
+import type { PresetFile } from "./share.ts";
 import { APP_STORE, REPOSITORY, SITE } from "./site.ts";
 import { TEXT, type Locale } from "./text.ts";
 
-const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const bar = (title: string) => `<div class="bar"><i></i><i></i><i></i><span>${title}</span></div>`;
 
 const head = (locale: Locale, title: string, more = "") => `<meta charset="utf-8" />
@@ -59,6 +60,7 @@ ${head(
 <header>
   <a class="brand" href="#top" aria-label="OpenStreamDeck"><img src="/favicon.svg" alt="" width="32" height="32" /><span>OpenStreamDeck</span></a>
   <nav aria-label="${t.main}">
+    <a href="/decks">${locale === "ko" ? "프리셋" : "Decks"}</a>
     <a href="${t.other.path}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.label}</a>
     <a href="${REPOSITORY}">GitHub</a>
     <a class="cta" href="#download">${t.download}</a>
@@ -130,7 +132,7 @@ ${head(
       </div>
     </div>
     <footer>
-      <p><span>${t.footer.by} <a href="https://minocorp.io">Mino</a></span><a href="${REPOSITORY}">GitHub</a><a href="${REPOSITORY}/blob/main/PRIVACY.md">${t.footer.privacy}</a><a href="${REPOSITORY}/issues">${t.footer.support}</a><a href="${t.other.path}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.label}</a></p>
+      <p><span>${t.footer.by} <a href="https://minocorp.io">Mino</a></span><a href="/decks">${locale === "ko" ? "프리셋" : "Decks"}</a><a href="${REPOSITORY}">GitHub</a><a href="${REPOSITORY}/blob/main/PRIVACY.md">${t.footer.privacy}</a><a href="${REPOSITORY}/issues">${t.footer.support}</a><a href="${t.other.path}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.label}</a></p>
       <p>${t.footer.note}</p>
     </footer>
   </section>
@@ -154,3 +156,104 @@ ${head("en", t.title, '\n<meta name="robots" content="noindex" />')}
 </head>
 <body class="missing"><main><div class="deck" aria-hidden="true">${'<span class="key empty"></span>'.repeat(15)}</div><h1>${t.title}</h1><p>${t.lead}</p><a class="cta" href="/">${t.home}</a></main></body>`;
 };
+
+const decksHeader = `<header>
+  <a class="brand" href="/" aria-label="OpenStreamDeck"><img src="/favicon.svg" alt="" width="32" height="32" /><span>OpenStreamDeck</span></a>
+  <nav aria-label="Main">
+    <a href="/decks">Decks</a>
+    <a href="${REPOSITORY}">GitHub</a>
+    <a class="cta" href="/#download">Download</a>
+  </nav>
+</header>`;
+
+const decksFooter = `<footer class="decks-footer">
+  <span>Made by <a href="https://minocorp.io">Mino</a> · <a href="${REPOSITORY}/tree/main/presets">Submit a deck on GitHub</a></span>
+  <span><a href="${REPOSITORY}/blob/main/PRIVACY.md">Privacy</a> · Not affiliated with Elgato or Corsair.</span>
+</footer>`;
+
+function miniDeckHtml(preset: PresetFile): string {
+  const { columns, rows } = preset.grid;
+  const bySlot = new Map(preset.keys.map((k) => [k.slot, k]));
+  const cells = Array.from({ length: columns * rows }, (_, slot) => {
+    const key = bySlot.get(slot);
+    if (!key) return `<span class="mini-key empty"></span>`;
+    const color = key.color && /^#[0-9A-Fa-f]{6}$/.test(key.color) ? key.color : "#1F1F1F";
+    return `<span class="mini-key" style="--k:${color}"></span>`;
+  }).join("");
+  return `<div class="mini-slab" aria-hidden="true"><div class="mini-keys" style="grid-template-columns:repeat(${columns},minmax(0,1fr))">${cells}</div></div>`;
+}
+
+export function decksIndex(presets: PresetFile[]): string {
+  const title = "Starter Decks — OpenStreamDeck";
+  const description = "Free starter decks for Cursor, VS Code, Figma, Zoom, Slack, Discord, and browsers. Try any deck on your phone before installing.";
+  const cards = presets
+    .map(
+      (preset) => `<a class="deck-card" href="/decks/${escape(preset.slug)}">
+        ${miniDeckHtml(preset)}
+        <div class="deck-card-head">
+          <h2>${escape(preset.name.en)}</h2>
+          <span>${preset.grid.columns} × ${preset.grid.rows}</span>
+        </div>
+        <p>${escape(preset.summary.en)}</p>
+      </a>`,
+    )
+    .join("");
+  return `<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>${escape(title)}</title>
+<meta name="description" content="${escape(description)}" />
+<meta name="theme-color" content="${INK}" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="canonical" href="${SITE}/decks" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="${escape(title)}" />
+<meta property="og:description" content="${escape(description)}" />
+<meta property="og:url" content="${SITE}/decks" />
+<meta property="og:image" content="${SITE}/og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="stylesheet" href="/src/decks.css" />
+</head>
+<body class="decks-page">
+${decksHeader}
+<main class="decks-shell">
+  <div class="decks-hero">
+    <h1>Starter Decks</h1>
+    <p>Pick a deck, try it live on your phone with nothing to install, and open it in OpenStreamDeck in one click.</p>
+  </div>
+  <div class="deck-grid">${cards}</div>
+  ${decksFooter}
+</main>
+</body>`;
+}
+
+export function sharedDeck(): string {
+  const title = "Shared Deck — OpenStreamDeck";
+  const description = "Preview and try this shared OpenStreamDeck layout on your phone, then open it in one click.";
+  return `<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>${escape(title)}</title>
+<meta name="description" content="${escape(description)}" />
+<meta name="theme-color" content="${INK}" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="${escape(title)}" />
+<meta property="og:description" content="${escape(description)}" />
+<meta property="og:image" content="${SITE}/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="stylesheet" href="/src/decks.css" />
+<script type="module" src="/src/viewer.ts"></script>
+</head>
+<body class="decks-page">
+${decksHeader}
+<main class="decks-shell">
+  <div id="viewer-root" data-mode="share"></div>
+  ${decksFooter}
+</main>
+</body>`;
+}

@@ -207,6 +207,19 @@ pub fn normalize(bytes: &[u8]) -> image::ImageResult<(Vec<u8>, bool)> {
     Ok((encode(&picture), opaque))
 }
 
+/// A compact image for portable `.osdprofile` exports: caps the long side at 512px and encodes opaque photos as JPEG.
+pub fn export_compact(bytes: &[u8]) -> image::ImageResult<(Vec<u8>, &'static str)> {
+    let picture = decode_oriented(bytes)?;
+    let long = picture.width().max(picture.height());
+    let picture = if long > SIZE { scale(&picture, f64::from(SIZE) / f64::from(long)) } else { picture };
+    let opaque = picture.pixels().all(|pixel| pixel[3] == u8::MAX);
+    if opaque {
+        Ok((encode_jpeg(&flatten(&picture, KEY_COLOR)), "image/jpeg"))
+    } else {
+        Ok((encode(&picture), "image/png"))
+    }
+}
+
 enum Pixels {
     /// Transparent around the artwork, drawn on the key's own color.
     Icon(RgbaImage),

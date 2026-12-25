@@ -2,6 +2,7 @@ import type { Button } from "@/generated/Button";
 import type { Config } from "@/generated/Config";
 import type { Grid } from "@/generated/Grid";
 import type { Page } from "@/generated/Page";
+import type { Platform } from "@/generated/Platform";
 import type { Profile } from "@/generated/Profile";
 
 // Columns and rows a grid can have, as Grid::SIDES in config.rs.
@@ -9,6 +10,10 @@ export const GRID_SIDES = [2, 3, 4, 5, 6, 7, 8];
 
 export function cellCount(grid: Grid): number {
   return grid.columns * grid.rows;
+}
+
+export function profileGrid(config: Config, profileId: string): Grid {
+  return profileOf(config, profileId)?.grid ?? config.grid;
 }
 
 export type Place = { profileId: string; folders: string[] };
@@ -150,7 +155,7 @@ export function groupButtonsIntoFolder(config: Config, place: Place, ids: string
   if (!anchor) return null;
   const taken = allIds(config);
   const folderId = newId("b", taken);
-  const size = cellCount(config.grid);
+  const size = cellCount(profileGrid(config, place.profileId));
   let folderPages: Page[] = [{ buttons: [] }];
   for (const { button } of picked) {
     folderPages = put(folderPages, button, 1, size).pages;
@@ -181,7 +186,7 @@ export function moveButtonToPage(config: Config, place: Place, id: string, targe
   const button = pages[fromPage]?.buttons.find((existing) => existing.id === id);
   if (!button || fromPage === targetPage) return null;
   const first = firstSlot(place);
-  const size = cellCount(config.grid);
+  const size = cellCount(profileGrid(config, place.profileId));
   let free = -1;
   for (let slot = first; slot < size; slot++) {
     if (!buttonAt(pages[targetPage], slot)) {
@@ -230,7 +235,7 @@ function put(pages: Page[], button: Button, first: number, size: number, start: 
 export function addButton(config: Config, place: Place, cell: Cell, init: NewButton = { title: "" }): { config: Config; id: string } | null {
   const pages = pagesAt(config, place);
   const page = pages?.[cell.page];
-  if (!page || cell.slot < firstSlot(place) || cell.slot >= cellCount(config.grid) || buttonAt(page, cell.slot)) return null;
+  if (!page || cell.slot < firstSlot(place) || cell.slot >= cellCount(profileGrid(config, place.profileId)) || buttonAt(page, cell.slot)) return null;
   const id = newId("b", allIds(config));
   const next = updatePagesAt(config, place, (current) =>
     current.map((existing, index) => (index === cell.page ? { buttons: sorted([...existing.buttons, { id, slot: cell.slot, ...init }]) } : existing)),
@@ -242,7 +247,7 @@ export function addButton(config: Config, place: Place, cell: Cell, init: NewBut
 export function insertCopy(config: Config, place: Place, button: Button, start: Cell): { config: Config; id: string } | null {
   if (!pagesAt(config, place)) return null;
   const copy = cloneButton(button, allIds(config));
-  const next = updatePagesAt(config, place, (pages) => put(pages, copy, firstSlot(place), cellCount(config.grid), start).pages);
+  const next = updatePagesAt(config, place, (pages) => put(pages, copy, firstSlot(place), cellCount(profileGrid(config, place.profileId)), start).pages);
   return { config: next, id: copy.id };
 }
 
@@ -267,10 +272,11 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
   const fromPage = pages?.findIndex((page) => page.buttons.some((button) => button.id === id)) ?? -1;
   const button = pages?.[fromPage]?.buttons.find((existing) => existing.id === id);
   if (!pages || !button) return null;
+  const gridSize = cellCount(profileGrid(config, place.profileId));
   switch (target.kind) {
     case "slot": {
       const into = pages[target.page];
-      if (!into || target.slot < firstSlot(place) || target.slot >= cellCount(config.grid)) return null;
+      if (!into || target.slot < firstSlot(place) || target.slot >= gridSize) return null;
       if (target.page === fromPage && target.slot === button.slot) return null;
       // Dropping on another key swaps the two.
       const other = buttonAt(into, target.slot);
@@ -287,7 +293,7 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
     case "folder": {
       if (target.id === button.id) return null;
       return updateButton(removeButton(config, button.id), target.id, (folder) =>
-        folder.folder ? { ...folder, folder: { pages: put(folder.folder.pages, button, 1, cellCount(config.grid)).pages } } : folder,
+        folder.folder ? { ...folder, folder: { pages: put(folder.folder.pages, button, 1, gridSize).pages } } : folder,
       );
     }
     case "parent": {
@@ -296,7 +302,7 @@ export function moveButton(config: Config, place: Place, id: string, target: Tar
       const home = folderId ? locateButton(config, folderId) : undefined;
       if (!home) return null;
       return updatePagesAt(removeButton(config, button.id), parent, (current) =>
-        put(current, button, firstSlot(parent), cellCount(config.grid), { page: home.cell.page, slot: home.cell.slot + 1 }).pages,
+        put(current, button, firstSlot(parent), gridSize, { page: home.cell.page, slot: home.cell.slot + 1 }).pages,
       );
     }
   }
@@ -324,32 +330,152 @@ export function neighbor(pages: Page[], grid: Grid, id: string, direction: Direc
   return ahead[0]?.id;
 }
 
+function fitPages(pages: Page[], from: Grid, to: Grid, first: number): { pages: Page[]; moved: number } {
+  const size = cellCount(to);
+  let moved = 0;
+  let next: Page[] = (pages.length > 0 ? pages : [{ buttons: [] }]).map(() => ({ buttons: [] }));
+  const outside: { page: number; button: Button }[] = [];
+  pages.forEach((page, index) => {
+    const used = new Set<number>();
+    for (const button of sorted(page.buttons)) {
+      const nested = button.folder ? fitPages(button.folder.pages, from, to, 1) : null;
+      if (nested) moved += nested.moved;
+      const inner = nested ? { ...button, folder: { pages: nested.pages } } : button;
+      const row = Math.floor(button.slot / from.columns);
+      const column = button.slot % from.columns;
+      const mapped = row * to.columns + column;
+      if (button.slot >= first && row >= 0 && column >= 0 && row < to.rows && column < to.columns && mapped >= first && !used.has(mapped)) {
+        used.add(mapped);
+        next[index]?.buttons.push({ ...inner, slot: mapped });
+      } else {
+        outside.push({ page: index, button: inner });
+      }
+    }
+  });
+  for (const { page, button } of outside) {
+    next = put(next, button, first, size, { page, slot: first }).pages;
+    moved += 1;
+  }
+  return { pages: next.map((page) => ({ buttons: sorted(page.buttons) })), moved };
+}
+
 // Lays every page out on another grid. Keys keep their row and column; those outside it move to the first free
 // cells of their page, then of the others, then onto new pages. No key is ever removed.
 export function resizeGrid(config: Config, grid: Grid): { config: Config; moved: number } {
   const from = config.grid;
-  const size = cellCount(grid);
-  let moved = 0;
-  const fit = (pages: Page[], first: number): Page[] => {
-    let next: Page[] = pages.map(() => ({ buttons: [] }));
-    const outside: { page: number; button: Button }[] = [];
-    pages.forEach((page, index) => {
-      for (const button of sorted(page.buttons)) {
-        const inner = button.folder ? { ...button, folder: { pages: fit(button.folder.pages, 1) } } : button;
-        const row = Math.floor(button.slot / from.columns);
-        const column = button.slot % from.columns;
-        if (row < grid.rows && column < grid.columns) next[index]?.buttons.push({ ...inner, slot: row * grid.columns + column });
-        else outside.push({ page: index, button: inner });
-      }
-    });
-    for (const { page, button } of outside) {
-      next = put(next, button, first, size, { page, slot: first }).pages;
-      moved += 1;
-    }
-    return next.map((page) => ({ buttons: sorted(page.buttons) }));
-  };
   if (grid.columns === from.columns && grid.rows === from.rows) return { config, moved: 0 };
-  return { config: { ...mapProfiles(config, (pages) => fit(pages, 0)), grid }, moved };
+  let moved = 0;
+  const profiles = config.profiles.map((profile) => {
+    if (profile.grid) return profile;
+    const fitted = fitPages(profile.pages, from, grid, 0);
+    moved += fitted.moved;
+    return { ...profile, pages: fitted.pages };
+  });
+  return { config: { ...config, grid, profiles }, moved };
+}
+
+export function resizeProfileGrid(config: Config, profileId: string, grid: Grid): { config: Config; moved: number } {
+  const target = profileOf(config, profileId);
+  if (!target) return { config, moved: 0 };
+  const from = target.grid ?? config.grid;
+  if (grid.columns === from.columns && grid.rows === from.rows) return { config, moved: 0 };
+  const fitted = fitPages(target.pages, from, grid, 0);
+  return {
+    config: updateProfile(config, profileId, (profile) => ({ ...profile, grid, pages: fitted.pages })),
+    moved: fitted.moved,
+  };
+}
+
+export function swapMetaCtrlHotkey(keys: string, targetPlatform: Platform): string {
+  const parts = keys
+    .trim()
+    .toLowerCase()
+    .split("+")
+    .filter(Boolean);
+  const key = parts.pop();
+  if (!key) return keys;
+  const metaName = targetPlatform === "windows" ? "win" : "cmd";
+  let meta = false;
+  let ctrl = false;
+  let alt = false;
+  let shift = false;
+  for (const mod of parts) {
+    if (mod === "cmd" || mod === "win") meta = true;
+    else if (mod === "ctrl") ctrl = true;
+    else if (mod === "alt") alt = true;
+    else if (mod === "shift") shift = true;
+    else return keys;
+  }
+  if (meta !== ctrl) {
+    const nextMeta = ctrl;
+    ctrl = meta;
+    meta = nextMeta;
+  }
+  const ordered: string[] = [];
+  if (meta) ordered.push(metaName);
+  if (ctrl) ordered.push("ctrl");
+  if (alt) ordered.push("alt");
+  if (shift) ordered.push("shift");
+  ordered.push(key);
+  return ordered.join("+");
+}
+
+export function applyImportDecisions(
+  profile: Profile,
+  options: {
+    blockedButtonIds: Set<string>;
+    imageMap: Record<string, string>;
+    remapHotkeys?: { from: Platform; to: Platform };
+  },
+): Profile {
+  const mapButtons = (pages: Page[]): Page[] =>
+    pages.map((page) => ({
+      buttons: page.buttons.map((button) => {
+        let action = options.blockedButtonIds.has(button.id) ? undefined : button.action;
+        if (action?.type === "hotkey" && options.remapHotkeys && options.remapHotkeys.from !== options.remapHotkeys.to) {
+          action = { type: "hotkey", keys: swapMetaCtrlHotkey(action.keys, options.remapHotkeys.to) };
+        }
+        let icon = button.icon;
+        if (icon?.type === "image") {
+          const mapped = options.imageMap[icon.path];
+          icon = mapped ? { ...icon, path: mapped } : undefined;
+        }
+        return {
+          ...button,
+          action,
+          icon,
+          folder: button.folder ? { pages: mapButtons(button.folder.pages) } : undefined,
+        };
+      }),
+    }));
+  return { ...profile, pages: mapButtons(profile.pages) };
+}
+
+export function mergeProfile(
+  config: Config,
+  incoming: Profile,
+  options?: { replaceProfileId?: string },
+): { config: Config; id: string } {
+  const taken = allIds(config);
+  const replaceId = options?.replaceProfileId;
+  const id = replaceId && profileOf(config, replaceId) ? replaceId : newId("p", taken);
+  const clonePages = (pages: Page[]): Page[] =>
+    (pages.length > 0 ? pages : [{ buttons: [] }]).map((page) => ({
+      buttons: page.buttons.map((button) => cloneButton(button, taken)),
+    }));
+  const fresh: Profile = {
+    ...incoming,
+    id,
+    grid: incoming.grid ?? config.grid,
+    pages: clonePages(incoming.pages),
+  };
+  if (replaceId && profileOf(config, replaceId)) {
+    return {
+      config: { ...config, profiles: config.profiles.map((p) => (p.id === replaceId ? fresh : p)) },
+      id,
+    };
+  }
+  return { config: { ...config, profiles: [...config.profiles, fresh] }, id };
 }
 
 export function addProfile(config: Config, name: string): { config: Config; id: string } {

@@ -161,6 +161,10 @@ impl Native {
         system::pick(kind, owner)
     }
 
+    pub fn save_file(filename: &str, extension: &str, owner: Option<isize>) -> Option<String> {
+        system::save_file(filename, extension, owner)
+    }
+
     pub fn local_addresses() -> Option<Vec<Ipv4Addr>> {
         net::local_addresses()
     }

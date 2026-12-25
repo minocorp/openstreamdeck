@@ -30,6 +30,7 @@ Nothing. OpenStreamDeck has no accounts, no analytics, no advertising and no thi
 
 - The website sets no cookies and has no analytics. Cloudflare serves it, so Cloudflare handles your IP address as any web host does, and [its privacy policy](https://www.cloudflare.com/privacypolicy/) applies. We use the address only to limit how many requests it can make in a minute.
 - The website's demo lets you scan a code and press the keys on the page from your phone. The keys shown on the page and the ones you press pass through our server on Cloudflare to get from one to the other. They are not saved, and the code stops working after an hour. The apps do not use this server.
+- Shared deck links (`openstreamdeck.com/p?d=...`) carry the shared layout in the URL itself so the website can preview the deck and generate a link preview image on Cloudflare. Shell commands, local file paths, and custom pictures are excluded from shared links, and nothing is saved in a database.
 - Download links lead to GitHub and the App Store, whose own privacy policies apply.
 
 ## Children

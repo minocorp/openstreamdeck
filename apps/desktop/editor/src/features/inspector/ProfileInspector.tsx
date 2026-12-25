@@ -13,6 +13,8 @@ export function ProfileInspector(props: {
   canDelete: boolean;
   change: Change;
   onSelectProfile: (id: string) => void;
+  onExportProfile: (id: string) => void;
+  onCopyShareLink: (id: string) => void;
   onDeleted: () => void;
 }) {
   const { profile, change } = props;
@@ -52,6 +54,9 @@ export function ProfileInspector(props: {
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onClick={duplicate}>{t.duplicate}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => props.onExportProfile(profile.id)}>{t.exportProfile}</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => props.onCopyShareLink(profile.id)}>{t.copyShareLink}</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               destructive
