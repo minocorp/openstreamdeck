@@ -1,0 +1,68 @@
+{
+  "slug": "discord",
+  "category": "communication",
+  "name": { "en": "Discord", "ko": "Discord" },
+  "summary": {
+    "en": "Voice mute and deafen, quick switcher, search, and unread navigation.",
+    "ko": "음성 음소거·헤드셋 끄기, 빠른 전환, 검색, 안 읽은 채널 이동."
+  },
+  "grid": { "columns": 3, "rows": 2 },
+  "apps": {
+    "macos": ["com.hnc.Discord"],
+    "windows": ["discord.exe"],
+    "match_names": ["Discord"]
+  },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Mute", "ko": "음소거" },
+      "icon": "microphone-slash",
+      "color": "#C35047",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+m" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+m" }
+      }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Deafen", "ko": "헤드셋 끄기" },
+      "icon": "headphones",
+      "color": "#B95B09",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+d" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+d" }
+      }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "Quick Switch", "ko": "빠른 전환" },
+      "icon": "magnifying-glass",
+      "color": "#8861C4",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+k" },
+        "windows": { "type": "hotkey", "keys": "ctrl+k" }
+      }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Search", "ko": "검색" },
+      "icon": "chat-circle-text",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+f" },
+        "windows": { "type": "hotkey", "keys": "ctrl+f" }
+      }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "Next Unread", "ko": "다음 안 읽음" },
+      "icon": "arrow-right",
+      "action": { "type": "hotkey", "keys": "alt+shift+down" }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Mark Read", "ko": "읽음 표시" },
+      "icon": "check",
+      "action": { "type": "hotkey", "keys": "escape" }
+    }
+  ]
+}

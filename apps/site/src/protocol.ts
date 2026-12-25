@@ -1,6 +1,6 @@
 export type Grid = { columns: number; rows: number };
 /** How a key looks. `children` holds the colours of the first keys in a folder. */
-export type Face = { title: string; icon?: string; color?: string; children?: (string | null)[] };
+export type Face = { title: string; icon?: string; emoji?: string; color?: string; children?: (string | null)[] };
 
 export type Role = "page" | "phone";
 export type ToPhone = { type: "deck"; grid: Grid; faces: (Face | null)[] };

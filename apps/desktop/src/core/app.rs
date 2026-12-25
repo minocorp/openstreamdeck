@@ -23,6 +23,7 @@ use crate::{
         devices::{Device, Devices, Pairing},
         fs::write_atomically,
         identity::Identity,
+        portable::{ImportPreview, ParsedImport},
     },
     host::i18n::Lang,
     media::images::{self, Image, Renderer, Source},
@@ -57,6 +58,10 @@ impl Paths {
 
     pub fn webview(&self) -> PathBuf {
         self.root.join("webview")
+    }
+
+    pub fn inbox(&self) -> PathBuf {
+        self.root.join("inbox")
     }
 }
 
@@ -108,6 +113,8 @@ pub enum EditorEvent {
     ButtonPressed { button_id: String, ok: bool, error: Option<String> },
     SettingsChanged { opens_at_login: bool, can_post_events: bool },
     UpdateAvailable { version: Option<String> },
+    ImportPending,
+    Notice { message: String },
 }
 
 struct State {
@@ -125,6 +132,13 @@ struct RenderSnapshot {
     generation: u64,
 }
 
+#[derive(Default)]
+struct StagedImports {
+    order: Vec<String>,
+    images: HashMap<String, BTreeMap<String, Vec<u8>>>,
+    pending: Vec<ImportPreview>,
+}
+
 pub struct Core {
     pub lang: Lang,
     pub os: Arc<dyn Os>,
@@ -140,6 +154,7 @@ pub struct Core {
     devices: Mutex<Devices>,
     pairing: Mutex<Pairing>,
     available_update: Mutex<Option<String>>,
+    imports: Mutex<StagedImports>,
     renderer: Renderer,
     next_session: AtomicU64,
 }
@@ -188,6 +203,7 @@ impl Core {
             events: broadcast::channel(64).0,
             pairing: Mutex::default(),
             available_update: Mutex::new(None),
+            imports: Mutex::default(),
             next_session: AtomicU64::new(1),
         });
         let snapshot = core.snapshot();
@@ -278,6 +294,62 @@ impl Core {
 
     pub fn notify_settings_changed(&self, opens_at_login: bool, can_post_events: bool) {
         let _ = self.events.send(EditorEvent::SettingsChanged { opens_at_login, can_post_events });
+    }
+
+    pub fn notify_message(&self, message: impl Into<String>) {
+        let _ = self.events.send(EditorEvent::Notice { message: message.into() });
+    }
+
+    pub fn stage_import(&self, parsed: ParsedImport) -> ImportPreview {
+        let mut imports = lock(&self.imports);
+        let id = parsed.preview.import_id.clone();
+        imports.order.push(id.clone());
+        imports.images.insert(id, parsed.staged_images);
+        while imports.order.len() > 8 {
+            let oldest = imports.order.remove(0);
+            imports.images.remove(&oldest);
+        }
+        parsed.preview
+    }
+
+    pub fn enqueue_pending_import(&self, parsed: ParsedImport) {
+        let preview = self.stage_import(parsed);
+        {
+            let mut imports = lock(&self.imports);
+            imports.pending.push(preview);
+            if imports.pending.len() > 8 {
+                imports.pending.remove(0);
+            }
+        }
+        let _ = self.events.send(EditorEvent::ImportPending);
+    }
+
+    pub fn drain_pending_imports(&self) -> Vec<ImportPreview> {
+        std::mem::take(&mut lock(&self.imports).pending)
+    }
+
+    pub fn staged_import_image(&self, import_id: &str, key: &str) -> Option<Vec<u8>> {
+        lock(&self.imports).images.get(import_id)?.get(key).cloned()
+    }
+
+    pub fn commit_import_images(&self, import_id: &str) -> anyhow::Result<BTreeMap<String, String>> {
+        let staged = {
+            let mut imports = lock(&self.imports);
+            imports.order.retain(|id| id != import_id);
+            imports.images.remove(import_id).unwrap_or_default()
+        };
+        let mut mapped = BTreeMap::new();
+        for (key, bytes) in staged {
+            let (stored_path, _) = store_image(&self.paths.root, &bytes)?;
+            mapped.insert(key, stored_path);
+        }
+        Ok(mapped)
+    }
+
+    pub fn discard_import(&self, import_id: &str) {
+        let mut imports = lock(&self.imports);
+        imports.order.retain(|id| id != import_id);
+        imports.images.remove(import_id);
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<EditorEvent> {
@@ -433,7 +505,7 @@ impl Core {
             .unwrap_or_else(|| snapshot.config.profile_for_app(snapshot.front_app.as_deref()));
         let profile_id = profile.id.clone();
         let mut images = HashMap::new();
-        let grid = snapshot.config.grid;
+        let grid = snapshot.config.profile_grid(profile);
         let shown = Shown {
             profile: proto::Profile {
                 id: profile.id.clone(),

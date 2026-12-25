@@ -4,23 +4,13 @@ import { DeckMark } from "@/features/chrome/DeckMark";
 import { Hint } from "@/features/inspector/Inspector";
 import type { Config } from "@/generated/Config";
 import type { Platform } from "@/generated/Platform";
+import { describe, saveTextFile } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { Button, buttonVariants } from "@/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle } from "@/ui/dialog";
 import { Tabs, TabsList, TabsTab } from "@/ui/tabs";
 
 export type ThemeChoice = "system" | "light" | "dark";
-
-function isValidConfigImport(value: unknown): value is Config {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const candidate = value as Partial<Config>;
-  if (typeof candidate.version !== "number" || typeof candidate.default_profile_id !== "string") return false;
-  if (!Array.isArray(candidate.profiles) || candidate.profiles.length === 0) return false;
-  if (!candidate.grid || typeof candidate.grid.columns !== "number" || typeof candidate.grid.rows !== "number") return false;
-  return candidate.profiles.every(
-    (profile) => profile && typeof profile === "object" && typeof profile.id === "string" && Array.isArray(profile.pages),
-  );
-}
 
 export function SettingsDialog(props: {
   open: boolean;
@@ -33,32 +23,21 @@ export function SettingsDialog(props: {
   onOpensAtLogin: (enabled: boolean) => void;
   canPostEvents: boolean;
   onRequestPermission: () => void;
-  onImport: (config: Config) => void;
+  onImportFile: (file: File) => void;
   onError: (message: string) => void;
 }) {
-  const exportJson = () => {
-    const blob = new Blob([JSON.stringify(props.config, null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "openstreamdeck-config.json";
-    link.click();
-    URL.revokeObjectURL(url);
+  const exportJson = async () => {
+    try {
+      await saveTextFile("openstreamdeck-config.json", "json", JSON.stringify(props.config, null, 2) + "\n");
+    } catch (failure) {
+      props.onError(describe(failure));
+    }
   };
 
-  const importJson = async (file: File | undefined) => {
+  const importJson = (file: File | undefined) => {
     if (!file) return;
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      if (!isValidConfigImport(parsed)) {
-        props.onError(t.importFailed);
-        return;
-      }
-      props.onImport(parsed);
-      props.onOpenChange(false);
-    } catch {
-      props.onError(t.importFailed);
-    }
+    props.onOpenChange(false);
+    props.onImportFile(file);
   };
 
   return (
@@ -124,7 +103,7 @@ export function SettingsDialog(props: {
               <Hint>{t.backupHelp}</Hint>
             </div>
             <div className="flex items-center gap-2">
-              <Button size="sm" onClick={exportJson}>
+              <Button size="sm" onClick={() => void exportJson()}>
                 <DownloadSimpleIcon />
                 {t.exportBackup}
               </Button>
@@ -136,12 +115,12 @@ export function SettingsDialog(props: {
               >
                 <input
                   type="file"
-                  accept="application/json,.json"
+                  accept=".osdprofile,.streamDeckProfile,application/json,.json"
                   className="sr-only"
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = "";
-                    void importJson(file);
+                    importJson(file);
                   }}
                 />
                 <UploadSimpleIcon />

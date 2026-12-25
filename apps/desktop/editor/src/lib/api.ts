@@ -1,18 +1,26 @@
+import type { BuiltinPreset } from "@/generated/BuiltinPreset";
+import type { CommitImportOutcome } from "@/generated/CommitImportOutcome";
 import type { Config } from "@/generated/Config";
 import type { DeviceInfo } from "@/generated/DeviceInfo";
 import type { EditorEvent } from "@/generated/EditorEvent";
 import type { EditorSettings } from "@/generated/EditorSettings";
 import type { EditorState } from "@/generated/EditorState";
+import type { ImportPreview } from "@/generated/ImportPreview";
+import type { ImportTextRequest } from "@/generated/ImportTextRequest";
 import type { InstalledApp } from "@/generated/InstalledApp";
 import type { MirrorRequest } from "@/generated/MirrorRequest";
 import type { PairingQr } from "@/generated/PairingQr";
 import type { Pick as PickKind } from "@/generated/Pick";
 import type { Picked } from "@/generated/Picked";
 import type { PickRequest } from "@/generated/PickRequest";
+import type { PortableProfile } from "@/generated/PortableProfile";
 import type { Problem } from "@/generated/Problem";
 import type { RunOutcome } from "@/generated/RunOutcome";
 import type { RunningApp } from "@/generated/RunningApp";
+import type { SaveFileOutcome } from "@/generated/SaveFileOutcome";
+import type { SaveFileRequest } from "@/generated/SaveFileRequest";
 import type { SettingsUpdate } from "@/generated/SettingsUpdate";
+import type { ShareLinkResult } from "@/generated/ShareLinkResult";
 import type { Uploaded } from "@/generated/Uploaded";
 import { t } from "@/lib/i18n";
 import { detectPlatform } from "@/lib/platform";
@@ -99,7 +107,39 @@ export const api = {
   checkForUpdates: () => call<void>("POST", "/update"),
   shortcuts: () => call<string[]>("GET", "/shortcuts"),
   upload: (file: Blob) => call<Uploaded>("POST", "/images", file, "application/octet-stream"),
+  presets: () => call<BuiltinPreset[]>("GET", "/presets"),
+  exportProfile: (id: string, includeImages = true) =>
+    call<PortableProfile>("GET", `/profiles/${encodeURIComponent(id)}/export?include_images=${includeImages}`),
+  shareProfileLink: (id: string) => call<ShareLinkResult>("POST", `/profiles/${encodeURIComponent(id)}/share-link`),
+  saveFile: (request: SaveFileRequest) => call<SaveFileOutcome>("POST", "/save-file", JSON.stringify(request), json),
+  parseImportBytes: (file: Blob) => call<ImportPreview>("POST", "/imports/parse", file, "application/octet-stream"),
+  parseImportText: (text: string) =>
+    call<ImportPreview>("POST", "/imports/from-text", JSON.stringify({ text } satisfies ImportTextRequest), json),
+  pendingImports: () => call<ImportPreview[]>("GET", "/imports/pending"),
+  commitImport: (id: string) => call<CommitImportOutcome>("POST", `/imports/${encodeURIComponent(id)}/commit`),
+  discardImport: (id: string) => call<void>("DELETE", `/imports/${encodeURIComponent(id)}`),
 };
+
+export function stagedImportImageUrl(importId: string, key: string): string {
+  return `/api/imports/${encodeURIComponent(importId)}/image?${new URLSearchParams({ key })}`;
+}
+
+export async function saveTextFile(filename: string, extension: string, content: string): Promise<boolean> {
+  try {
+    const result = await api.saveFile({ filename, extension, content });
+    return result.saved;
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 501) throw error;
+    const blob = new Blob([content], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
+  }
+}
 
 export function parseSseEvents(buffer: string): { events: EditorEvent[]; remainder: string } {
   const events: EditorEvent[] = [];

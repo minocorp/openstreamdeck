@@ -1,0 +1,93 @@
+{
+  "slug": "browser",
+  "category": "general",
+  "name": { "en": "Browser", "ko": "브라우저" },
+  "summary": {
+    "en": "Navigation, tabs, address bar, reload, and bookmarks for Chrome, Arc, Safari, and Edge.",
+    "ko": "Chrome, Arc, Safari, Edge용 탐색, 탭, 주소창, 새로고침, 북마크."
+  },
+  "grid": { "columns": 4, "rows": 2 },
+  "apps": {
+    "macos": ["com.google.Chrome", "company.thebrowser.Browser", "com.apple.Safari", "com.microsoft.edgemac"],
+    "windows": ["chrome.exe", "msedge.exe", "arc.exe", "firefox.exe"],
+    "match_names": ["Google Chrome", "Arc", "Safari", "Microsoft Edge", "Firefox"]
+  },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Back", "ko": "뒤로" },
+      "icon": "arrow-left",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+[" },
+        "windows": { "type": "hotkey", "keys": "alt+left" }
+      }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Forward", "ko": "앞으로" },
+      "icon": "arrow-right",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+]" },
+        "windows": { "type": "hotkey", "keys": "alt+right" }
+      }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "Reload", "ko": "새로고침" },
+      "icon": "arrow-clockwise",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+r" },
+        "windows": { "type": "hotkey", "keys": "ctrl+r" }
+      }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Address", "ko": "주소창" },
+      "icon": "globe",
+      "color": "#2E75CB",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+l" },
+        "windows": { "type": "hotkey", "keys": "ctrl+l" }
+      }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "New Tab", "ko": "새 탭" },
+      "icon": "plus",
+      "color": "#178739",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+t" },
+        "windows": { "type": "hotkey", "keys": "ctrl+t" }
+      }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Reopen", "ko": "닫은 탭 열기" },
+      "icon": "arrows-clockwise",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+t" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+t" }
+      }
+    },
+    {
+      "slot": 6,
+      "title": { "en": "Bookmark", "ko": "북마크" },
+      "icon": "bookmark-simple",
+      "color": "#956F03",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+d" },
+        "windows": { "type": "hotkey", "keys": "ctrl+d" }
+      }
+    },
+    {
+      "slot": 7,
+      "title": { "en": "Close Tab", "ko": "탭 닫기" },
+      "icon": "x",
+      "color": "#C35047",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+w" },
+        "windows": { "type": "hotkey", "keys": "ctrl+w" }
+      }
+    }
+  ]
+}

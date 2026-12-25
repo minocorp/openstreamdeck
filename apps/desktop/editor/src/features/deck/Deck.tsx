@@ -3,6 +3,7 @@ import { ArrowLeftIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { cn } from "cn";
 import { useState } from "react";
 import { keyCorner, KeyFace, type KeyStatus } from "@/features/deck/KeyFace";
+import type { BuiltinPreset } from "@/generated/BuiltinPreset";
 import type { Button } from "@/generated/Button";
 import type { Grid } from "@/generated/Grid";
 import type { Page } from "@/generated/Page";
@@ -11,6 +12,7 @@ import type { Preview } from "@/generated/Preview";
 import { t } from "@/lib/i18n";
 import { buttonAt, cellCount, type Cell, type Target } from "@/lib/model";
 import { shortcutBadge } from "@/lib/platform";
+import { presetTitle } from "@/lib/presets";
 import { summarize } from "@/lib/summary";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/ui/tooltip";
@@ -41,6 +43,8 @@ type Props = {
   onRun: (id: string) => void;
   onAddPage: () => void;
   onRemovePage: (page: number) => void;
+  starterPresets?: { preset: BuiltinPreset; installed: boolean }[];
+  onApplyStarter?: (preset: BuiltinPreset) => void;
 };
 
 const selectedRing = "ring-2 ring-focus ring-offset-2 ring-offset-deck";
@@ -158,6 +162,23 @@ export function Deck(props: Props) {
                 <PlusIcon className="size-3.5" />
               </button>
             </div>
+
+            {props.starterPresets && props.starterPresets.length > 0 && props.onApplyStarter && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 text-xs text-faint select-none">
+                <span>{t.starterHint}</span>
+                {props.starterPresets.slice(0, 4).map(({ preset, installed }) => (
+                  <button
+                    key={preset.slug}
+                    type="button"
+                    className="inline-flex h-6 cursor-default items-center gap-1.5 rounded-full border border-input bg-field px-2.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:border-input-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus/45"
+                    onClick={() => props.onApplyStarter?.(preset)}
+                  >
+                    {installed && <span className="size-1.5 rounded-full bg-focus" />}
+                    <span>{presetTitle(preset)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </ContextMenuTrigger>
 
           <ContextMenuContent>

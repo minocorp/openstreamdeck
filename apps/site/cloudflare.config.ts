@@ -13,7 +13,7 @@ export default defineConfig({
     assets: {
       htmlHandling: "drop-trailing-slash",
       notFoundHandling: "404-page",
-      runWorkerFirst: ["/relay/*", "/download/*"],
+      runWorkerFirst: ["/relay/*", "/download/*", "/p", "/og/p"],
     },
     env: {
       ASSETS: bindings.assets(),

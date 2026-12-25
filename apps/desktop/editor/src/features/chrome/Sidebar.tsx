@@ -1,10 +1,11 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { ArrowCircleUpIcon, GearSixIcon, PlusIcon, SquaresFourIcon } from "@phosphor-icons/react";
+import { ArrowCircleUpIcon, ClipboardTextIcon, GearSixIcon, PlusIcon, SquaresFourIcon, UploadSimpleIcon } from "@phosphor-icons/react";
 import { cn } from "cn";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeckMark } from "@/features/chrome/DeckMark";
 import { Dot, Hint } from "@/features/inspector/Inspector";
 import { AppIcon } from "@/features/pickers/AppIcon";
+import type { BuiltinPreset } from "@/generated/BuiltinPreset";
 import type { Config } from "@/generated/Config";
 import type { DeviceInfo } from "@/generated/DeviceInfo";
 import type { Platform } from "@/generated/Platform";
@@ -14,9 +15,11 @@ import type { Change } from "@/lib/document";
 import { t } from "@/lib/i18n";
 import { duplicateProfile, removeProfile, updateProfile } from "@/lib/model";
 import { shortcutBadge } from "@/lib/platform";
+import { presetTitle, useRankedPresets } from "@/lib/presets";
 import { Button } from "@/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/ui/context-menu";
 import { fieldClass, Input } from "@/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/ui/popover";
 
 const rowClass =
   "relative flex h-[31px] w-full cursor-default items-center gap-2 rounded-[7px] px-2 text-left text-base text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus/45";
@@ -42,16 +45,26 @@ export function Sidebar(props: {
   change: Change;
   onProfile: (id: string) => void;
   onAddProfile: () => void;
+  onAddPreset: (preset: BuiltinPreset) => void;
+  onImportFile: (file: File) => void;
+  onImportText: (text: string) => void;
+  onExportProfile: (id: string) => void;
+  onCopyShareLink: (id: string) => void;
   onOpenDevices: (pairNow: boolean) => void;
   onOpenSettings: () => void;
   onTriggerUpdate: () => void;
 }) {
   const { config, change, devices, activeDrag } = props;
   const apps = useInstalledApps();
+  const rankedPresets = useRankedPresets(apps, props.platform);
   const paths = useMemo(() => new Map(apps.map((app) => [app.bundle_id, app.path])), [apps]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<Profile | null>(null);
   const [filter, setFilter] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
+  const [pasteMode, setPasteMode] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const showFilter = config.profiles.length >= 8;
   // Clear filter when the profile count drops below the threshold so remaining profiles are never hidden.
@@ -96,9 +109,122 @@ export function Sidebar(props: {
       {/* Profiles Header */}
       <div className="mb-0.5 flex h-6.5 shrink-0 items-center justify-between pr-1 pl-2">
         <h2 className="text-xs font-semibold text-faint">{t.profiles}</h2>
-        <Button variant="ghost" size="icon-sm" aria-label={t.addProfile} title={t.addProfile} onClick={props.onAddProfile}>
-          <PlusIcon />
-        </Button>
+        <Popover
+          open={addOpen}
+          onOpenChange={(open) => {
+            setAddOpen(open);
+            if (!open) {
+              setPasteMode(false);
+              setPasteText("");
+            }
+          }}
+        >
+          <PopoverTrigger
+            render={<Button variant="ghost" size="icon-sm" aria-label={t.addProfile} title={t.addProfile} />}
+          >
+            <PlusIcon />
+          </PopoverTrigger>
+          <PopoverContent side="bottom" align="start" className="grid w-60 gap-1.5 p-2">
+            <button
+              type="button"
+              className="flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+              onClick={() => {
+                setAddOpen(false);
+                props.onAddProfile();
+              }}
+            >
+              <PlusIcon className="size-3.5 text-muted-foreground" />
+              <span>{t.blankProfile}</span>
+            </button>
+
+            {rankedPresets.length > 0 && (
+              <div className="grid gap-0.5 border-t pt-1.5">
+                <span className="px-2 py-0.5 text-[11px] font-semibold text-faint">{t.starterProfiles}</span>
+                <div className="grid max-h-48 gap-0.5 overflow-y-auto">
+                  {rankedPresets.map(({ preset, installed }) => (
+                    <button
+                      key={preset.slug}
+                      type="button"
+                      className="flex h-7.5 w-full cursor-default items-center justify-between gap-2 rounded-md px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                      onClick={() => {
+                        setAddOpen(false);
+                        props.onAddPreset(preset);
+                      }}
+                    >
+                      <span className="truncate">{presetTitle(preset)}</span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-faint tabular-nums">
+                        {installed && <span className="size-1.5 rounded-full bg-focus" title={t.installedBadge} />}
+                        {preset.grid.columns}×{preset.grid.rows}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-1 border-t pt-1.5">
+              <button
+                type="button"
+                className="flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <UploadSimpleIcon className="size-3.5 text-muted-foreground" />
+                <span>{t.importProfile}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".osdprofile,.streamDeckProfile,application/json,.json"
+                className="sr-only"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) {
+                    setAddOpen(false);
+                    props.onImportFile(file);
+                  }
+                }}
+              />
+
+              {pasteMode ? (
+                <form
+                  className="grid gap-1.5 px-1 pt-0.5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!pasteText.trim()) return;
+                    setAddOpen(false);
+                    props.onImportText(pasteText.trim());
+                  }}
+                >
+                  <Input
+                    autoFocus
+                    className="h-7 text-xs"
+                    placeholder={t.pasteLinkPlaceholder}
+                    value={pasteText}
+                    onChange={(event) => setPasteText(event.target.value)}
+                  />
+                  <div className="flex justify-end gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => setPasteMode(false)}>
+                      {t.cancel}
+                    </Button>
+                    <Button size="sm" variant="primary" type="submit" disabled={!pasteText.trim()}>
+                      {t.importConfirm}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-focus/45"
+                  onClick={() => setPasteMode(true)}
+                >
+                  <ClipboardTextIcon className="size-3.5 text-muted-foreground" />
+                  <span>{t.pasteLinkOrJson}</span>
+                </button>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
       </div>
 
       {/* Progressive Disclosure Filter (only appears at 8+ profiles) */}
@@ -169,6 +295,9 @@ export function Sidebar(props: {
               <ContextMenuItem disabled={menu.id === config.default_profile_id} onClick={() => change((base) => ({ ...base, default_profile_id: menu.id }))}>
                 {t.makeDefault}
               </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => props.onExportProfile(menu.id)}>{t.exportProfile}</ContextMenuItem>
+              <ContextMenuItem onClick={() => props.onCopyShareLink(menu.id)}>{t.copyShareLink}</ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem disabled={config.profiles.length < 2} onClick={() => change((base) => removeProfile(base, menu.id))}>
                 {t.deleteProfile}

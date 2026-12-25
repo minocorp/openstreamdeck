@@ -49,6 +49,18 @@ Name: "{autoprograms}\OpenStreamDeck"; Filename: "{app}\OpenStreamDeck.exe"
 [Registry]
 ; Clean up the login startup entry if the user enabled "Open at Login" before uninstalling.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "OpenStreamDeck"; Flags: uninsdeletevalue
+; Register openstreamdeck:// custom URL scheme for 1-click preset and profile imports.
+Root: HKCU; Subkey: "Software\Classes\openstreamdeck"; ValueType: string; ValueData: "URL:OpenStreamDeck Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\openstreamdeck"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\openstreamdeck\DefaultIcon"; ValueType: string; ValueData: """{app}\OpenStreamDeck.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\openstreamdeck\shell\open\command"; ValueType: string; ValueData: """{app}\OpenStreamDeck.exe"" ""%1"""
+; Register .osdprofile file association.
+Root: HKCU; Subkey: "Software\Classes\.osdprofile"; ValueType: string; ValueData: "OpenStreamDeck.Profile"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\OpenStreamDeck.Profile"; ValueType: string; ValueData: "OpenStreamDeck Profile"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\OpenStreamDeck.Profile\DefaultIcon"; ValueType: string; ValueData: """{app}\OpenStreamDeck.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\OpenStreamDeck.Profile\shell\open\command"; ValueType: string; ValueData: """{app}\OpenStreamDeck.exe"" ""%1"""
+; Add OpenStreamDeck as an alternate handler for .streamDeckProfile without replacing the default app.
+Root: HKCU; Subkey: "Software\Classes\.streamDeckProfile\OpenWithProgids"; ValueType: string; ValueName: "OpenStreamDeck.Profile"; ValueData: ""; Flags: uninsdeletevalue
 
 [UninstallDelete]
 ; Clean up legacy WebView2 user-data folder if an earlier version created it next to the executable.

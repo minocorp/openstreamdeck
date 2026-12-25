@@ -5,6 +5,7 @@ import {
   addPage,
   addProfile,
   allIds,
+  applyImportDecisions,
   changedButton,
   copyButtonToProfile,
   countButtons,
@@ -14,16 +15,20 @@ import {
   groupButtonsIntoFolder,
   insertCopy,
   locateButton,
+  mergeProfile,
   moveButton,
   moveButtonToPage,
   moveProfile,
   neighbor,
   pagesAt,
+  profileGrid,
   removeButton,
   removeButtons,
   removePage,
   removeProfile,
   resizeGrid,
+  resizeProfileGrid,
+  swapMetaCtrlHotkey,
   updateButton,
   updateButtons,
   type Place,
@@ -213,5 +218,53 @@ describe("model", () => {
     expect(cells(movedPage, root, 0)).toEqual(["b@1", "f@7"]);
     expect(cells(movedPage, root, 1)).toEqual(["a@0"]);
     expect(moveButtonToPage(config, root, "a", 0)).toBeNull();
+  });
+
+  test("resizes individual profile grids, merges profiles with fresh ids, and applies import decisions safely", () => {
+    const config = sample();
+    const { config: resized, moved } = resizeProfileGrid(config, "p1", { columns: 3, rows: 2 });
+    expect(moved).toBe(0);
+    expect(profileGrid(resized, "p1")).toEqual({ columns: 3, rows: 2 });
+    expect(profileGrid(resized, "p2")).toEqual({ columns: 5, rows: 3 });
+    expect(findButton(resized, "f")?.slot).toBe(5);
+    expect(resizeProfileGrid(config, "p1", { columns: 2, rows: 2 }).moved).toBe(1);
+
+    const merged = mergeProfile(resized, {
+      id: "p1",
+      name: "Imported",
+      grid: { columns: 4, rows: 2 },
+      pages: [{ buttons: [{ id: "a", slot: 0, title: "Key", action: { type: "hotkey", keys: "cmd+c" } }] }],
+    });
+    expect(merged.id).not.toBe("p1");
+    expect(profileGrid(merged.config, merged.id)).toEqual({ columns: 4, rows: 2 });
+    expect(allIds(merged.config).size).toBe(allIds(resized).size + 2);
+
+    expect(swapMetaCtrlHotkey("cmd+c", "windows")).toBe("ctrl+c");
+    expect(swapMetaCtrlHotkey("ctrl+c", "macos")).toBe("cmd+c");
+    expect(swapMetaCtrlHotkey("cmd+ctrl+q", "windows")).toBe("win+ctrl+q");
+
+    const cleaned = applyImportDecisions(
+      {
+        id: "p_in",
+        name: "In",
+        pages: [
+          {
+            buttons: [
+              { id: "b1", slot: 0, title: "Safe", action: { type: "hotkey", keys: "cmd+s" } },
+              { id: "b2", slot: 1, title: "Danger", action: { type: "shell", command: "rm -rf /" } },
+              { id: "b3", slot: 2, title: "Pic", icon: { type: "image", path: "sd_1.png", fill: true } },
+            ],
+          },
+        ],
+      },
+      {
+        blockedButtonIds: new Set(["b2"]),
+        imageMap: { "sd_1.png": "images/abc.png" },
+        remapHotkeys: { from: "macos", to: "windows" },
+      },
+    );
+    expect(cleaned.pages[0]?.buttons[0]?.action).toEqual({ type: "hotkey", keys: "ctrl+s" });
+    expect(cleaned.pages[0]?.buttons[1]?.action).toBeUndefined();
+    expect(cleaned.pages[0]?.buttons[2]?.icon).toEqual({ type: "image", path: "images/abc.png", fill: true });
   });
 });

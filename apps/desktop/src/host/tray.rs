@@ -21,10 +21,13 @@ use tray_icon::{
 };
 
 use crate::{
-    core::app::{Core, Paths},
+    core::{
+        app::{Core, Paths},
+        portable,
+    },
     host::{i18n::Lang, window::EditorWindow},
     net::{
-        editor::{HostHooks, Picker},
+        editor::{HostHooks, Picker, SavePicker},
         server::{self, Services},
     },
     os::{Native, Pick},
@@ -43,6 +46,7 @@ enum UserEvent {
     Activate,
     Theme,
     Pick(Pick, oneshot::Sender<Option<String>>),
+    SaveFile(String, String, oneshot::Sender<Option<String>>),
     SyncLoginCheck(bool),
     NativeDrop { paths: Vec<String>, x: i32, y: i32 },
     WindowIpc(String),
@@ -128,7 +132,17 @@ pub fn run() -> anyhow::Result<()> {
         }
     };
     let webview_dir = paths.webview();
+    let inbox_dir = paths.inbox();
     let core = Core::open(paths, lang, Arc::new(Native))?;
+    let mut open_editor_on_init = false;
+    if let Some(arg) = std::env::args_os().nth(1).and_then(|value| value.into_string().ok())
+        && handle_external_open(&core, &arg)
+    {
+        open_editor_on_init = true;
+    }
+    if drain_inbox(&core, &inbox_dir) {
+        open_editor_on_init = true;
+    }
     let runtime = tokio::runtime::Runtime::new()?;
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -158,6 +172,14 @@ pub fn run() -> anyhow::Result<()> {
             picked
         })
     };
+    let save_picker: SavePicker = {
+        let proxy = proxy.clone();
+        Arc::new(move |filename, extension| {
+            let (reply, picked) = oneshot::channel();
+            let _ = proxy.send_event(UserEvent::SaveFile(filename, extension, reply));
+            picked
+        })
+    };
 
     let updater = Updater::start(
         lang,
@@ -177,6 +199,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let hooks = HostHooks {
         picker: Some(picker),
+        save_picker: Some(save_picker),
         opens_at_login: Some(Arc::new(Native::opens_at_login)),
         set_opens_at_login: Some({
             let proxy = proxy.clone();
@@ -317,8 +340,23 @@ pub fn run() -> anyhow::Result<()> {
                 #[cfg(not(target_os = "macos"))]
                 let builder = builder.with_icon(icon(Native::tray_icon_color()));
                 items.icon = builder.build().inspect_err(|error| tracing::error!("tray icon failed: {error}")).ok();
+                if open_editor_on_init {
+                    open_editor(&mut editor_window, None);
+                }
+            }
+            Event::Opened { urls } => {
+                let mut opened = false;
+                for url in urls {
+                    if handle_external_open(&core, url.as_str()) {
+                        opened = true;
+                    }
+                }
+                if opened {
+                    open_editor(&mut editor_window, None);
+                }
             }
             Event::Reopen { .. } | Event::UserEvent(UserEvent::Activate) => {
+                let _ = drain_inbox(&core, &inbox_dir);
                 open_editor(&mut editor_window, None);
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. }
@@ -355,11 +393,19 @@ pub fn run() -> anyhow::Result<()> {
                 let owner = editor_window.as_ref().and_then(EditorWindow::hwnd_raw);
                 let _ = reply.send(Native::pick(kind, owner));
             }
+            Event::UserEvent(UserEvent::SaveFile(filename, extension, reply)) => {
+                let owner = editor_window.as_ref().and_then(EditorWindow::hwnd_raw);
+                let _ = reply.send(Native::save_file(&filename, &extension, owner));
+            }
             Event::UserEvent(UserEvent::SyncLoginCheck(checked)) => {
                 items.login.set_checked(checked);
             }
             Event::UserEvent(UserEvent::NativeDrop { paths, x, y }) => {
-                if let Some(window) = &editor_window {
+                if paths.len() == 1 && is_importable_file(&paths[0]) {
+                    if handle_external_open(&core, &paths[0]) {
+                        open_editor(&mut editor_window, None);
+                    }
+                } else if let Some(window) = &editor_window {
                     window.dispatch_drop(&paths, x, y);
                 }
             }
@@ -453,4 +499,120 @@ fn icon(color: &str) -> Icon {
     });
     Icon::from_rgba_with_scale(rgba.collect(), ICON_PIXELS, ICON_PIXELS, ICON_SCALE)
         .expect("icon buffer matches its size")
+}
+
+const MAX_EXTERNAL_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+fn is_importable_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".osdprofile") || lower.ends_with(".streamdeckprofile") || lower.ends_with(".osd.json")
+}
+
+fn drain_inbox(core: &Core, inbox_dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(inbox_dir) else {
+        return false;
+    };
+    let mut handled = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let content = std::fs::read_to_string(&path).ok();
+        let _ = std::fs::remove_file(&path);
+        if let Some(text) = content
+            && handle_external_open(core, text.trim())
+        {
+            handled = true;
+        }
+    }
+    handled
+}
+
+fn handle_external_open(core: &Core, raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with("openstreamdeck://pair") {
+        let message = match core.lang {
+            Lang::Ko => "페어링 코드는 폰의 OpenStreamDeck 앱으로 스캔해 주세요.",
+            Lang::En => "Scan pairing links with the OpenStreamDeck app on your phone.",
+        };
+        core.notify_message(message);
+        return true;
+    }
+    let platform = core.os.platform();
+    let use_ko = matches!(core.lang, Lang::Ko);
+    if trimmed.starts_with("openstreamdeck://") || trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        match portable::parse_import_text(trimmed, platform, use_ko) {
+            Ok(parsed) => {
+                core.enqueue_pending_import(parsed);
+                return true;
+            }
+            Err(error) => {
+                tracing::warn!("could not open shared deck link: {error:#}");
+                core.notify_message(error.to_string());
+                return true;
+            }
+        }
+    }
+
+    let file_path = if let Some(rest) = trimmed.strip_prefix("file://") {
+        percent_decode_file_url(rest)
+    } else {
+        trimmed.to_owned()
+    };
+    if !is_importable_file(&file_path) {
+        return false;
+    }
+    let path = std::path::Path::new(&file_path);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_EXTERNAL_FILE_BYTES {
+        return false;
+    }
+    match std::fs::read(path).and_then(|bytes| {
+        portable::parse_import_bytes(&bytes, platform).map_err(|err| std::io::Error::other(err.to_string()))
+    }) {
+        Ok(parsed) => {
+            core.enqueue_pending_import(parsed);
+            true
+        }
+        Err(error) => {
+            tracing::warn!("could not open profile file: {error:#}");
+            core.notify_message(error.to_string());
+            true
+        }
+    }
+}
+
+fn percent_decode_file_url(raw: &str) -> String {
+    let stripped = raw.strip_prefix("localhost").unwrap_or(raw);
+    let bytes = stripped.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }

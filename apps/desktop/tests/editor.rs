@@ -248,12 +248,21 @@ async fn supports_host_hooks_update_events_and_rejects_pairing_when_phone_port_z
     let update_calls = Arc::new(AtomicUsize::new(0));
     let shutdown = CancellationToken::new();
 
+    let save_path = directory.path().join("exported.osdprofile");
     let hooks = editor::HostHooks {
         picker: Some(Arc::new(|kind| {
             let (tx, rx) = oneshot::channel();
             let _ = tx.send(Some(format!("/picked/{kind:?}")));
             rx
         })),
+        save_picker: Some({
+            let save_path = save_path.clone();
+            Arc::new(move |_name, _ext| {
+                let (tx, rx) = oneshot::channel();
+                let _ = tx.send(Some(save_path.to_string_lossy().into_owned()));
+                rx
+            })
+        }),
         opens_at_login: Some({
             let login = login.clone();
             Arc::new(move || login.load(Ordering::SeqCst))
@@ -304,6 +313,52 @@ async fn supports_host_hooks_update_events_and_rejects_pairing_when_phone_port_z
         .await
         .unwrap();
     assert_eq!(picked["path"], "/picked/Folder");
+
+    // Save-file hook writes atomically to the picked path.
+    let saved: Value = req(reqwest::Method::POST, "/api/save-file")
+        .json(&json!({ "filename": "deck.osdprofile", "extension": "osdprofile", "content": "{\"ok\":true}\n" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["saved"], true);
+    assert_eq!(std::fs::read_to_string(&save_path).unwrap(), "{\"ok\":true}\n");
+
+    // Bundled presets, profile export, share link, and import parsing all work end-to-end.
+    let presets: Value = req(reqwest::Method::GET, "/api/presets").send().await.unwrap().json().await.unwrap();
+    assert!(presets.as_array().unwrap().len() >= 7);
+
+    let profile_id = core.config().default_profile_id.clone();
+    let exported: Value = req(reqwest::Method::GET, &format!("/api/profiles/{profile_id}/export"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(exported["format"], "openstreamdeck.profile");
+
+    let shared: Value = req(reqwest::Method::POST, &format!("/api/profiles/{profile_id}/share-link"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let share_url = shared["url"].as_str().unwrap();
+    assert!(share_url.starts_with("https://openstreamdeck.com/p?d="));
+
+    let preview: Value = req(reqwest::Method::POST, "/api/imports/from-text")
+        .json(&json!({ "text": share_url }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(preview["kind"], "profile");
 
     let settings: Value = req(reqwest::Method::PUT, "/api/settings")
         .json(&json!({ "opens_at_login": true }))

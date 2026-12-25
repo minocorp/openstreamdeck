@@ -1,0 +1,71 @@
+{
+  "slug": "slack",
+  "category": "communication",
+  "name": { "en": "Slack", "ko": "Slack" },
+  "summary": {
+    "en": "Jump to channels, check unreads and threads, and toggle huddles.",
+    "ko": "채널 빠른 이동, 안 읽은 메시지, 스레드, 허들 제어."
+  },
+  "grid": { "columns": 3, "rows": 2 },
+  "apps": {
+    "macos": ["com.tinyspeck.slackmacgap"],
+    "windows": ["slack.exe"],
+    "match_names": ["Slack"]
+  },
+  "keys": [
+    {
+      "slot": 0,
+      "title": { "en": "Jump To", "ko": "빠른 이동" },
+      "icon": "magnifying-glass",
+      "color": "#2E75CB",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+k" },
+        "windows": { "type": "hotkey", "keys": "ctrl+k" }
+      }
+    },
+    {
+      "slot": 1,
+      "title": { "en": "Unreads", "ko": "안 읽음" },
+      "icon": "at",
+      "color": "#8861C4",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+a" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+a" }
+      }
+    },
+    {
+      "slot": 2,
+      "title": { "en": "Threads", "ko": "스레드" },
+      "icon": "chat-circle-text",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+t" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+t" }
+      }
+    },
+    {
+      "slot": 3,
+      "title": { "en": "Search", "ko": "검색" },
+      "icon": "sliders-horizontal",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+g" },
+        "windows": { "type": "hotkey", "keys": "ctrl+g" }
+      }
+    },
+    {
+      "slot": 4,
+      "title": { "en": "Huddle", "ko": "허들" },
+      "icon": "headphones",
+      "color": "#178739",
+      "action": {
+        "macos": { "type": "hotkey", "keys": "cmd+shift+h" },
+        "windows": { "type": "hotkey", "keys": "ctrl+shift+h" }
+      }
+    },
+    {
+      "slot": 5,
+      "title": { "en": "Mark Read", "ko": "읽음 표시" },
+      "icon": "check",
+      "action": { "type": "hotkey", "keys": "escape" }
+    }
+  ]
+}

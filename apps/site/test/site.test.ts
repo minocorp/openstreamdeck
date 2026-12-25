@@ -4,8 +4,10 @@ import { COLOR, BRAND, INK } from "../src/colors.ts";
 import { FILLER } from "../src/filler.ts";
 import { ICONS } from "../src/icon-names.ts";
 import { upright } from "../src/layout.ts";
+import { decodeWireDeck, encodeWireDeck, presetToWireDeck, wireDeckToPortableJson, type PresetFile } from "../src/share.ts";
 import { TEXT } from "../src/text.ts";
 import { hangul, voice } from "../src/voice.ts";
+import { renderDeckOgPng } from "../worker/og.ts";
 import { newest } from "../worker/releases.ts";
 
 test("the Korean font file has every character of the Korean headings", () => {
@@ -48,4 +50,36 @@ describe("downloads", () => {
     ["android", `${at}/android-v0.3.0/OpenStreamDeck-0.3.0.apk`],
   ])("%s gets its newest file", (name, url) => expect(newest(feed, name)).toBe(url));
   test("an empty feed gives nothing", () => expect(newest("", "mac")).toBeNull());
+});
+
+describe("shared presets and wire format", () => {
+  test("every repo preset encodes, decodes, exports portable json, and renders an OG PNG", () => {
+    const slugs = JSON.parse(readFileSync(new URL("../../../presets/index.json", import.meta.url), "utf8")) as string[];
+    const allIcons = JSON.parse(readFileSync(new URL("../../desktop/assets/phosphor-fill.json", import.meta.url), "utf8")) as Record<string, string>;
+    expect(slugs.length).toBeGreaterThanOrEqual(7);
+    for (const slug of slugs) {
+      const preset = JSON.parse(readFileSync(new URL(`../../../presets/${slug}.json`, import.meta.url), "utf8")) as PresetFile;
+      expect(preset.slug).toBe(slug);
+      expect(preset.grid.columns).toBeGreaterThanOrEqual(preset.grid.rows);
+      for (const key of preset.keys) {
+        if (key.icon) expect(Object.hasOwn(allIcons, key.icon), `${slug}:${key.icon}`).toBe(true);
+      }
+      const wire = presetToWireDeck(preset, "en", "macos");
+      const encoded = encodeWireDeck(wire);
+      const decoded = decodeWireDeck(encoded);
+      expect(decoded?.n).toBe(wire.n);
+      expect(decoded?.g).toEqual(wire.g);
+      const portable = JSON.parse(wireDeckToPortableJson(decoded!)) as { format: string; version: number };
+      expect(portable.format).toBe("openstreamdeck.profile");
+      expect(portable.version).toBe(1);
+    }
+    const first = JSON.parse(readFileSync(new URL(`../../../presets/${slugs[0]}.json`, import.meta.url), "utf8")) as PresetFile;
+    const png = renderDeckOgPng(presetToWireDeck(first, "en", "macos"));
+    expect([...png.slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  });
+
+  test("rejects malformed share payloads", () => {
+    expect(decodeWireDeck("")).toBeNull();
+    expect(decodeWireDeck("!!!not-base64!!!")).toBeNull();
+  });
 });

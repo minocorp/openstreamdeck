@@ -22,8 +22,8 @@ use windows::{
         },
         UI::{
             Shell::{
-                FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-                SIGDN_FILESYSPATH,
+                FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog,
+                FileSaveDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_YESNO, MessageBoxW},
         },
@@ -105,12 +105,22 @@ impl Drop for TrayThemeGuard {
     }
 }
 
-pub fn single_instance(_paths: &Paths) -> io::Result<Option<InstanceLock>> {
+pub fn single_instance(paths: &Paths) -> io::Result<Option<InstanceLock>> {
     let handle =
         unsafe { CreateMutexW(None, false, INSTANCE_MUTEX) }.map_err(|error| io::Error::other(error.to_string()))?;
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
             let _ = CloseHandle(handle);
+        }
+        // Forward any deep-link URL or profile file argument to the running instance via user-scoped inbox.
+        if let Some(arg) = std::env::args_os().nth(1).and_then(|value| value.into_string().ok())
+            && !arg.is_empty()
+            && arg.len() <= 64 * 1024
+        {
+            let inbox = paths.inbox();
+            let _ = std::fs::create_dir_all(&inbox);
+            let file = inbox.join(format!("{}-{:016x}.txt", std::process::id(), rand::random::<u64>()));
+            let _ = crate::core::fs::write_atomically(&file, arg.as_bytes());
         }
         // Signal the running instance so double-clicking the app icon focuses its Editor window.
         if let Ok(event) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, ACTIVATE_EVENT) } {
@@ -319,6 +329,24 @@ pub fn pick(kind: Pick, owner: Option<isize>) -> Option<String> {
         options |= FOS_PICKFOLDERS;
     }
     unsafe { dialog.SetOptions(options) }.ok()?;
+    let owner_hwnd = owner.map(|raw| HWND(raw as *mut _));
+    unsafe { dialog.Show(owner_hwnd) }.ok()?;
+    let item = unsafe { dialog.GetResult() }.ok()?;
+    shell_item_display_name(&item, SIGDN_FILESYSPATH)
+}
+
+pub fn save_file(filename: &str, extension: &str, owner: Option<isize>) -> Option<String> {
+    let _com = ComGuard::init();
+    let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let mut options = unsafe { dialog.GetOptions() }.ok()?;
+    options |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_OVERWRITEPROMPT;
+    unsafe { dialog.SetOptions(options) }.ok()?;
+    let wide_name = to_wide(filename);
+    let _ = unsafe { dialog.SetFileName(PCWSTR(wide_name.as_ptr())) };
+    if !extension.is_empty() {
+        let wide_ext = to_wide(extension);
+        let _ = unsafe { dialog.SetDefaultExtension(PCWSTR(wide_ext.as_ptr())) };
+    }
     let owner_hwnd = owner.map(|raw| HWND(raw as *mut _));
     unsafe { dialog.Show(owner_hwnd) }.ok()?;
     let item = unsafe { dialog.GetResult() }.ok()?;

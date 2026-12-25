@@ -4,6 +4,7 @@ import type { Face, Grid } from "./protocol";
 export type Key = {
   title: string;
   icon?: string;
+  emoji?: string;
   color?: string;
   /** What the press does, said as the app would. */
   effect?: string;
@@ -12,22 +13,64 @@ export type Key = {
 };
 export type Profile = { grid: Grid; keys: (Key | null)[] };
 
-export const icon = (name: string) => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">${icons[name] ?? ""}</svg>`;
+const extraIcons: Record<string, string> = {};
+let allIconsPromise: Promise<boolean> | null = null;
+const SAFE_HEX = /^#[0-9A-Fa-f]{6}$/;
 
-export const face = ({ title, icon, color, folder }: Key): Face => ({ title, icon, color, children: folder?.slice(0, 4).map((child) => child.color ?? null) });
+function lookupIcon(name: string): string {
+  if (Object.hasOwn(icons, name)) return icons[name] ?? "";
+  if (Object.hasOwn(extraIcons, name)) return extraIcons[name] ?? "";
+  return "";
+}
+
+export async function ensureIconsForFaces(faces: (Face | null)[]): Promise<boolean> {
+  const needsMore = faces.some((f) => f?.icon && !lookupIcon(f.icon));
+  if (!needsMore) return false;
+  allIconsPromise ??= fetch("/phosphor-fill.json")
+    .then((res) => (res.ok ? (res.json() as Promise<Record<string, string>>) : null))
+    .then((data) => {
+      if (!data) return false;
+      Object.assign(extraIcons, data);
+      return true;
+    })
+    .catch(() => false);
+  return allIconsPromise;
+}
+
+export const icon = (name: string) => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">${lookupIcon(name)}</svg>`;
+
+export const face = ({ title, icon, emoji, color, folder }: Key): Face => ({
+  title,
+  icon,
+  emoji,
+  color,
+  children: folder?.slice(0, 4).map((child) => child.color ?? null),
+});
 
 const DARK = "rgb(255 255 255 / .16)";
-export function drawKey(button: HTMLElement, { title, icon: name, color, children }: Face) {
-  button.style.setProperty("--key", color ?? "");
+export function drawKey(button: HTMLElement, { title, icon: name, emoji, color, children }: Face) {
+  const safeColor = color && SAFE_HEX.test(color) ? color : "";
+  button.style.setProperty("--key", safeColor);
   button.classList.toggle("folder", Boolean(children));
   const art = document.createElement("span");
   art.className = "art";
   if (children) {
     const nest = document.createElement("i");
     nest.className = "nest";
-    for (const child of children) nest.append(Object.assign(document.createElement("i"), { style: `background:${child ?? DARK}` }));
+    for (const child of children) {
+      const dot = document.createElement("i");
+      dot.style.background = child && SAFE_HEX.test(child) ? child : DARK;
+      nest.append(dot);
+    }
     art.append(nest);
-  } else if (name) art.innerHTML = icon(name);
+  } else if (emoji) {
+    const span = document.createElement("span");
+    span.className = "emoji";
+    span.textContent = emoji;
+    art.append(span);
+  } else if (name) {
+    art.innerHTML = icon(name);
+  }
   const label = Object.assign(document.createElement("span"), { className: "title", textContent: title });
   const cap = Object.assign(document.createElement("span"), { className: "cap" });
   cap.append(art, label, Object.assign(document.createElement("span"), { className: "mark" }));

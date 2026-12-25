@@ -49,6 +49,27 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// Replaces the current user's home directory prefix with `~` so exported profiles do not leak usernames.
+pub fn contract_home(path: &str) -> String {
+    let Some(home) = dirs::home_dir() else {
+        return path.to_owned();
+    };
+    let home_str = home.to_string_lossy();
+    let trimmed = home_str.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return path.to_owned();
+    }
+    if path == trimmed {
+        return "~".to_owned();
+    }
+    if let Some(rest) = path.strip_prefix(trimmed)
+        && (rest.starts_with('/') || rest.starts_with('\\'))
+    {
+        return format!("~{}", rest.replace('\\', "/"));
+    }
+    path.to_owned()
+}
+
 /// Ensures an image path stays safely relative to the application data root (no absolute paths, `~`, or `..`).
 pub fn is_safe_relative_path(raw: &str) -> bool {
     let trimmed = raw.trim();
